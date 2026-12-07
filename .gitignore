@@ -63,3 +63,7 @@ reports/
 # Test artifacts
 .coverage
 webapp/test-results/
+
+# editor and agent backup files
+*.bak-*
+*.bak_*
