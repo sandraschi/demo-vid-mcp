@@ -1,21 +1,21 @@
 ﻿# demo-vid-mcp (MCPB Bundle)
 
-Fleet intro video pipeline â€” record, narrate, compose, refine.
+Fleet intro video pipeline - record, narrate, compose, refine.
 
 ## Usage
 
-Add to \claude_desktop_config.json\:
-\\\json
+Add to `claude_desktop_config.json`:
+```json
 {
   "mcpServers": {
     "demo-vid-mcp": {
       "command": "uv",
-      "args": ["run", "--directory", "\D:\Dev\repos\demo-vid-mcp", "python", "-m", "demo_vid_mcp"],
-      "env": { "PYTHONPATH": "\D:\Dev\repos\demo-vid-mcp/src" }
+      "args": ["run", "--directory", "${__dirname}", "python", "-m", "demo_vid_mcp"],
+      "env": { "PYTHONPATH": "${__dirname}/src" }
     }
   }
 }
-\\\
+```
 
 ## Tools
 
