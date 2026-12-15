@@ -1,6 +1,6 @@
 """Background-music generation via songgeneration-mcp.
 
-songgeneration-mcp is a multi-backend aggregator (Lyria 3 Pro via Vertex AI,
+songgeneration-mcp is a multi-backend aggregator (Lyria 4 via the Gemini API,
 ACE-Step 1.5, Stable Audio 3, SongGeneration-Studio) - one prompt, first
 backend that succeeds wins. This module calls its plain REST API, not the
 MCP protocol (see config.py's note on speech_mcp_url/songgeneration_mcp_url).
@@ -43,7 +43,7 @@ async def generate_background_music(
         }
 
     try:
-        async with httpx.AsyncClient(timeout=120) as client:
+        async with httpx.AsyncClient(timeout=360) as client:
             r = await client.post(
                 f"{songgeneration_mcp_url}/api/generate",
                 json={"prompt": prompt, "duration": max(1, round(duration))},
