@@ -3,6 +3,7 @@
 import asyncio
 import logging
 import platform
+import shutil
 import tempfile
 import time
 from collections import deque
@@ -17,7 +18,7 @@ from fastapi.responses import JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from . import __version__
-from .config import config
+from .config import bad_repo_name, config, is_repo_name
 from .server import mcp
 
 # Ring-buffer log handler - stores last 500 log records in memory
@@ -217,9 +218,13 @@ async def api_generate(body: dict):
 
     result = await demo_vid_generate(
         repo=repo,
+        base_url=body.get("base_url") or None,
         script_yaml=body.get("script_yaml"),
         page_config=body.get("page_config"),
-        voice=body.get("voice") or "heart",
+        theme=body.get("theme"),
+        aspect_ratio=body.get("aspect_ratio"),
+        resolution=body.get("resolution"),
+        voice=body.get("voice"),
         music_enabled=None
         if body.get("music_enabled") is None
         else bool(body.get("music_enabled")),
@@ -237,6 +242,8 @@ async def api_script_draft(body: dict):
     repo = body.get("repo", "")
     if not repo:
         return {"success": False, "error": "repo required"}
+    if not is_repo_name(repo):
+        return bad_repo_name(repo)
     script = default_script(repo, body.get("page_config"))
     return {"success": True, "script": script, "message": f"Drafted script for {repo}"}
 
@@ -247,139 +254,237 @@ async def api_repo_pages(repo: str):
 
     from demo_vid_mcp.pipeline.script import list_pages_with_defaults
 
+    if not is_repo_name(repo):
+        return bad_repo_name(repo)
     pages = list_pages_with_defaults(repo)
     return {"success": True, "pages": pages, "message": f"{len(pages)} pages found for {repo}"}
 
 
+@app.get("/api/prerequisites")
+async def prerequisites():
+    """What recording needs on this computer, and where videos and repos are looked for."""
+    from demo_vid_mcp.pipeline.prerequisites import check
+
+    checks = await asyncio.to_thread(check)
+    return {
+        "ready": all(c["ok"] for c in checks),
+        "checks": checks,
+        "data_dir": str(Path(config.data_dir)),
+        "repos_root": str(config.repos_root),
+        "repos_root_exists": config.repos_root.is_dir(),
+    }
+
+
+def _repo_categories() -> list[dict]:
+    """The repos under repos_root that have a webapp or a script to record, by category."""
+    root = config.repos_root
+    if not root.is_dir():
+        return []
+    found = {
+        d.name
+        for d in root.iterdir()
+        if is_repo_name(d.name)
+        and any(
+            (d / part).exists()
+            for part in (
+                "web_sota/package.json",
+                "webapp/package.json",
+                "frontend/package.json",
+                "docs/demo-vid/narration.yaml",
+            )
+        )
+    }
+    categories = []
+    for category in _KNOWN_REPOS:
+        names = [r for r in category["repos"] if r in found]
+        found.difference_update(names)
+        if names:
+            categories.append({"name": category["name"], "repos": names})
+    if found:
+        categories.append({"name": "Other", "repos": sorted(found, key=str.lower)})
+    return categories
+
+
 @app.get("/api/repos")
 async def list_repos():
-    """Return categorized repos available for demo video generation."""
+    """Return the repos on this computer that a demo video can be made of, by category."""
+    categories = await asyncio.to_thread(_repo_categories)
     return {
-        "categories": [
-            {
-                "name": "Research & Knowledge",
-                "repos": [
-                    "arxiv-mcp",
-                    "calibre-mcp",
-                    "llm-txt-mcp",
-                    "notebooklm-fleet-mcp",
-                    "readly-mcp",
-                    "tvtropes-mcp",
-                ],
-            },
-            {
-                "name": "Media & Creativity",
-                "repos": [
-                    "blender-mcp",
-                    "gimp-mcp",
-                    "inkscape-mcp",
-                    "davinci-resolve-mcp",
-                    "vroidstudio-mcp",
-                    "resonite-mcp",
-                    "godot-mcp",
-                    "unity3d-mcp",
-                    "comfyops-mcp",
-                    "suno-mcp",
-                    "songgeneration-mcp",
-                    "audiotool-nexus-mcp",
-                    "virtualdj-mcp",
-                    "reaper-mcp",
-                    "obs-mcp",
-                    "butterchurn-mcp",
-                ],
-            },
-            {
-                "name": "Communication",
-                "repos": [
-                    "email-mcp",
-                    "discord-mcp",
-                    "mastodon-mcp",
-                    "bluesky-mcp",
-                    "alexa-mcp",
-                    "telephony-mcp",
-                    "chitchat",
-                ],
-            },
-            {
-                "name": "Development & DevOps",
-                "repos": [
-                    "git-github-mcp",
-                    "docker-mcp",
-                    "filesystem-mcp",
-                    "web-development-mcp",
-                    "database-operations-mcp",
-                    "browser-mcp",
-                    "windows-operations-mcp",
-                    "meta_mcp",
-                    "fleetwatcher-mcp",
-                    "monitoring-mcp",
-                ],
-            },
-            {
-                "name": "CAD & Design",
-                "repos": [
-                    "freecad-mcp",
-                    "qcad-mcp",
-                    "kicad-mcp",
-                    "chip-design-mcp",
-                    "codecad-mcp",
-                    "sketchboard-excalidraw-mcp",
-                ],
-            },
-            {
-                "name": "Automation & Control",
-                "repos": [
-                    "multi-backup-mcp",
-                    "devices-mcp",
-                    "home-assistant-mcp",
-                    "tapo-mcp",
-                    "netatmo-weather-mcp",
-                    "pdf-mcp",
-                    "system-admin-mcp",
-                    "disk-usage-mcp",
-                ],
-            },
-            {
-                "name": "Robotics & Simulation",
-                "repos": [
-                    "yahboom-mcp",
-                    "robotics-mcp",
-                    "gazebo-mcp",
-                    "mujoco-mcp",
-                    "ros-mcp",
-                    "unitree-mcp",
-                    "isaac-mcp",
-                    "limx-robotics-mcp",
-                ],
-            },
-            {
-                "name": "Productivity & MCP",
-                "repos": [
-                    "advanced-memory-mcp",
-                    "bookmarks-mcp",
-                    "notion-mcp",
-                    "obsidian-mcp",
-                    "onenote-mcp",
-                    "mcp-studio",
-                    "depot-mcp",
-                    "speech-mcp",
-                    "glama-status-mcp",
-                    "toolbench-mcp",
-                ],
-            },
-        ]
+        "categories": categories,
+        "repos_root": str(config.repos_root),
+        "message": ""
+        if categories
+        else f"No repos with a webapp found in {config.repos_root}. "
+        "Set DEMO_VID_REPOS_ROOT, or enter a name and the address of any webapp.",
     }
+
+
+_KNOWN_REPOS = [
+    {
+        "name": "Research & Knowledge",
+        "repos": [
+            "arxiv-mcp",
+            "calibre-mcp",
+            "llm-txt-mcp",
+            "notebooklm-fleet-mcp",
+            "readly-mcp",
+            "tvtropes-mcp",
+        ],
+    },
+    {
+        "name": "Media & Creativity",
+        "repos": [
+            "blender-mcp",
+            "gimp-mcp",
+            "inkscape-mcp",
+            "davinci-resolve-mcp",
+            "vroidstudio-mcp",
+            "resonite-mcp",
+            "godot-mcp",
+            "unity3d-mcp",
+            "comfyops-mcp",
+            "suno-mcp",
+            "songgeneration-mcp",
+            "audiotool-nexus-mcp",
+            "virtualdj-mcp",
+            "reaper-mcp",
+            "obs-mcp",
+            "butterchurn-mcp",
+        ],
+    },
+    {
+        "name": "Communication",
+        "repos": [
+            "email-mcp",
+            "discord-mcp",
+            "mastodon-mcp",
+            "bluesky-mcp",
+            "alexa-mcp",
+            "telephony-mcp",
+            "chitchat",
+        ],
+    },
+    {
+        "name": "Development & DevOps",
+        "repos": [
+            "git-github-mcp",
+            "docker-mcp",
+            "filesystem-mcp",
+            "web-development-mcp",
+            "database-operations-mcp",
+            "browser-mcp",
+            "windows-operations-mcp",
+            "meta_mcp",
+            "fleetwatcher-mcp",
+            "monitoring-mcp",
+        ],
+    },
+    {
+        "name": "CAD & Design",
+        "repos": [
+            "freecad-mcp",
+            "qcad-mcp",
+            "kicad-mcp",
+            "chip-design-mcp",
+            "codecad-mcp",
+            "sketchboard-excalidraw-mcp",
+        ],
+    },
+    {
+        "name": "Automation & Control",
+        "repos": [
+            "multi-backup-mcp",
+            "devices-mcp",
+            "home-assistant-mcp",
+            "tapo-mcp",
+            "netatmo-weather-mcp",
+            "pdf-mcp",
+            "system-admin-mcp",
+            "disk-usage-mcp",
+        ],
+    },
+    {
+        "name": "Robotics & Simulation",
+        "repos": [
+            "yahboom-mcp",
+            "robotics-mcp",
+            "gazebo-mcp",
+            "mujoco-mcp",
+            "ros-mcp",
+            "unitree-mcp",
+            "isaac-mcp",
+            "limx-robotics-mcp",
+        ],
+    },
+    {
+        "name": "Productivity & MCP",
+        "repos": [
+            "advanced-memory-mcp",
+            "bookmarks-mcp",
+            "notion-mcp",
+            "obsidian-mcp",
+            "onenote-mcp",
+            "mcp-studio",
+            "depot-mcp",
+            "speech-mcp",
+            "glama-status-mcp",
+            "toolbench-mcp",
+        ],
+    },
+]
 
 
 @app.get("/api/videos")
 async def list_videos():
-    files = sorted(videos_dir.glob("*.mp4"), key=lambda p: p.stat().st_mtime, reverse=True)
+    files = sorted(videos_dir.rglob("*.mp4"), key=lambda p: p.stat().st_mtime, reverse=True)
     return {
         "videos": [
-            {"name": f.stem, "path": f"/videos/{f.name}", "size_kb": f.stat().st_size // 1024}
+            {
+                "name": f.stem,
+                "repo": f.parent.name,
+                "path": f"/videos/{f.relative_to(videos_dir).as_posix()}",
+                "size_kb": f.stat().st_size // 1024,
+            }
             for f in files
         ]
     }
+
+
+@app.get("/api/scripts")
+async def list_scripts():
+    """The saved narration scripts: one per recorded repo, plus those the repos bring along."""
+
+    def collect() -> list[dict]:
+        import yaml
+
+        files = [(p.parent.name, "video", p) for p in videos_dir.glob("*/narration.yaml")]
+        if config.repos_root.is_dir():
+            files += [
+                (d.name, "repo", p)
+                for d in config.repos_root.iterdir()
+                if (p := d / "docs" / "demo-vid" / "narration.yaml").is_file()
+            ]
+        scripts = []
+        for repo, source, path in sorted(files):
+            text = path.read_text(encoding="utf-8", errors="replace")
+            try:
+                data = yaml.safe_load(text)
+            except yaml.YAMLError:
+                data = None
+            data = data if isinstance(data, dict) else {}
+            steps = data.get("steps")
+            scripts.append(
+                {
+                    "repo": repo,
+                    "source": source,
+                    "title": str(data.get("title") or repo),
+                    "steps": len(steps) if isinstance(steps, list) else 0,
+                    "script": text,
+                }
+            )
+        return scripts
+
+    return {"scripts": await asyncio.to_thread(collect)}
 
 
 @app.get("/api/depot")
@@ -415,7 +520,7 @@ async def list_depot():
                     "size_kb": s.st_size // 1024,
                     "created": str(int(s.st_mtime)),
                     "has_script": script_path.exists(),
-                    "script": script_path.read_text(encoding="utf-8")
+                    "script": script_path.read_text(encoding="utf-8", errors="replace")
                     if script_path.exists()
                     else None,
                 }
@@ -439,15 +544,19 @@ async def queue_enqueue(body: dict):
     repo = body.get("repo", "").strip()
     if not repo:
         return {"success": False, "error": "repo parameter is required"}
+    if not is_repo_name(repo):
+        return bad_repo_name(repo)
     job = job_queue.enqueue(
         repo=repo,
         script_yaml=body.get("script_yaml"),
-        aspect_ratio=body.get("aspect_ratio", "16:9"),
-        resolution=body.get("resolution", "720p"),
+        aspect_ratio=body.get("aspect_ratio"),
+        resolution=body.get("resolution"),
         page_config=body.get("page_config"),
-        voice=body.get("voice", "heart"),
-        music_enabled=bool(body.get("music_enabled", False)),
+        voice=body.get("voice"),
+        music_enabled=body.get("music_enabled"),
         music_prompt=body.get("music_prompt"),
+        theme=body.get("theme"),
+        base_url=body.get("base_url") or None,
     )
     return {"success": True, "job": job}
 
@@ -478,59 +587,104 @@ async def logs_get(limit: int = 50, level: str = "INFO", search: str = ""):
 @app.delete("/api/videos/{repo}")
 async def delete_repo_videos(repo: str):
     """Delete all videos and scripts for a repo from the depot."""
-    repo_dir = Path(config.data_dir) / "videos" / repo
-    if not repo_dir.exists():
+    if not is_repo_name(repo):
+        return bad_repo_name(repo)
+    repo_dir = videos_dir / repo
+    if not repo_dir.is_dir():
         return {"success": False, "error": f"No videos found for {repo}"}
-    import shutil
-
     await asyncio.to_thread(shutil.rmtree, repo_dir, ignore_errors=True)
+    if repo_dir.exists():
+        return {
+            "success": False,
+            "error": f"Some files of {repo} are in use. Close the video first.",
+        }
     return {"success": True, "message": f"Deleted all videos for {repo}"}
 
 
 @app.delete("/api/videos/{repo}/{name}")
 async def delete_video(repo: str, name: str):
-    """Delete a single video and its script from the depot."""
-    repo_dir = Path(config.data_dir) / "videos" / repo
-    (repo_dir / f"{name}.mp4").unlink(missing_ok=True)
-    (repo_dir / "narration.yaml").unlink(missing_ok=True)
-    remaining = list(repo_dir.glob("*.mp4"))
-    if not remaining:
-        import shutil
-
-        shutil.rmtree(repo_dir, ignore_errors=True)
+    """Delete a single video. With a repo's last video its script and captions go too."""
+    if not is_repo_name(repo):
+        return bad_repo_name(repo)
+    repo_dir = videos_dir / repo
+    video = next((v for v in repo_dir.glob("*.mp4") if v.stem == name), None)
+    if video is None:
+        return {"success": False, "error": f"No video '{name}' found for {repo}"}
+    try:
+        video.unlink()
+    except OSError as e:
+        return {"success": False, "error": f"Could not delete {video.name}: {e.strerror}"}
+    if not list(repo_dir.glob("*.mp4")):
+        await asyncio.to_thread(shutil.rmtree, repo_dir, ignore_errors=True)
     return {"success": True, "message": f"Deleted {name} for {repo}"}
+
+
+_README_START, _README_END = "<!-- demo-vid:start -->", "<!-- demo-vid:end -->"
+
+
+def readme_with_videos(text: str, videos: list[str], poster: str | None) -> str:
+    """The README with a demo video block. Everything else in it stays as it is.
+
+    A block from an earlier run is replaced; a new one goes before the first "## " section.
+    Only the poster of a video shows on GitHub, so it is an image that links to the video.
+    """
+    newline = "\r\n" if "\r\n" in text else "\n"
+    lines = [
+        f"[![Demo video]({poster})]({v})" if poster else f"[Demo video: {Path(v).stem}]({v})"
+        for v in videos
+    ]
+    block = newline.join([_README_START, *lines, _README_END])
+
+    start, end = text.find(_README_START), text.find(_README_END)
+    if 0 <= start < end:
+        return text[:start] + block + text[end + len(_README_END) :]
+
+    in_code = False
+    position = 0
+    for line in text.splitlines(keepends=True):
+        if line.lstrip().startswith("```"):
+            in_code = not in_code
+        if line.startswith("## ") and not in_code:
+            return f"{text[:position]}{block}{newline * 2}{text[position:]}"
+        position += len(line)
+    return f"{text.rstrip()}{newline * 2}{block}{newline}"
 
 
 @app.post("/api/videos/{repo}/insert")
 async def insert_into_repo(repo: str):
-    """Copy video into target repo's docs/screenshots/ and add README link."""
-    import re as _re
-    import shutil
-
-    repo_vid_dir = Path(config.data_dir) / "videos" / repo
-    mp4_files = list(repo_vid_dir.glob("*.mp4"))
+    """Copy the videos into the repo's docs/screenshots/ and link them in its README."""
+    if not is_repo_name(repo):
+        return bad_repo_name(repo)
+    repo_vid_dir = videos_dir / repo
+    mp4_files = sorted(repo_vid_dir.glob("*.mp4"))
     if not mp4_files:
         return {"success": False, "error": f"No video found for {repo}"}
+    if not (config.repos_root / repo).is_dir():
+        return {"success": False, "error": f"No repo folder {config.repos_root / repo}"}
 
     target_dir = config.repos_root / repo / "docs" / "screenshots"
     target_dir.mkdir(parents=True, exist_ok=True)
     for v in mp4_files:
         await asyncio.to_thread(shutil.copy2, v, target_dir / v.name)
+    poster = None
+    if (repo_vid_dir / "poster.jpg").is_file():
+        await asyncio.to_thread(
+            shutil.copy2, repo_vid_dir / "poster.jpg", target_dir / "demo-video-poster.jpg"
+        )
+        poster = "docs/screenshots/demo-video-poster.jpg"
 
     readme_path = config.repos_root / repo / "README.md"
     if readme_path.exists():
-        text = readme_path.read_text(encoding="utf-8")
-        preview_lines = ["## Preview\n"]
-        for v in mp4_files:
-            preview_lines.append(f"![Demo video](docs/screenshots/{v.name})\n")
-        preview_block = "\n" + "".join(preview_lines) + "\n"
-        if "## Preview" in text:
-            text = _re.sub(
-                r"## Preview.*?(?=\n## |\Z)", preview_block.strip(), text, flags=_re.DOTALL
-            )
-        else:
-            text = text.replace("# ", "# \n" + preview_block, 1)
-        readme_path.write_text(text, encoding="utf-8")
+        try:
+            text = readme_path.read_bytes().decode("utf-8")
+        except UnicodeDecodeError:
+            return {
+                "success": False,
+                "error": f"The README of {repo} is not UTF-8. The video is in docs/screenshots, "
+                "the README was not changed.",
+            }
+        links = [f"docs/screenshots/{v.name}" for v in mp4_files]
+        readme_path.write_bytes(readme_with_videos(text, links, poster).encode("utf-8"))
         return {
             "success": True,
             "message": f"Inserted {len(mp4_files)} video(s) into {repo} README",
@@ -554,15 +708,39 @@ async def list_skills():
 @app.get("/api/skills/demo-vid-mcp")
 async def get_skill():
     return {
-        "content": "# demo-vid-mcp skill\n\nYou are a demo video generation expert.\n\n## Tools\n- demo_vid_generate: Full pipeline\n- demo_vid_script_draft: Generate narration scripts\n- demo_vid_script_validate: Validate scripts\n\n## Workflow\n1. Draft a script with demo_vid_script_draft\n2. Validate with demo_vid_script_validate\n3. Generate the video with demo_vid_generate\n4. Review in the Depot page\n5. Insert into the repo README"
+        "content": """# demo-vid-mcp skill
+
+You are a demo video generation expert.
+
+## Tools
+- demo_vid_generate: record, narrate and compose a video (repo, base_url, script_yaml, theme, aspect_ratio, resolution, voice, music_enabled)
+- demo_vid_script_draft: draft a narration script from a repo's README and pages
+- demo_vid_script_validate: check a script
+- demo_vid_list_pages: the pages of a repo's webapp
+- demo_vid_list: the videos made so far
+- demo_vid_refine: change a video's script and record it again ("wait to 4", "voice to sky", "say: ...", "add step: ...")
+- demo_vid_help, demo_vid_shutdown
+
+## Workflow
+1. Draft a script with demo_vid_script_draft
+2. Validate with demo_vid_script_validate
+3. Generate the video with demo_vid_generate
+4. Review in the Depot page
+5. Insert into the repo README
+
+## Script steps
+goto (url), click (target), type (target, text), text_overlay (text), arrow (target or at), sfx (text), hold, end. Every step can have wait (seconds) and say (narration).
+
+## Needs
+Node.js, Playwright with Chromium and FFmpeg to record; speech-mcp for the voice, vfx-mcp for crossfades and songgeneration-mcp for music are optional. The Dashboard shows what is missing."""
     }
 
 
 @app.post("/api/llm/chat")
 async def llm_chat(body: dict):
     """Proxy chat requests to the configured LLM provider."""
-    provider = body.get("provider", "ollama")
-    model = body.get("model", "gemma4:2b")
+    provider = str(body.get("provider") or "ollama").replace(" ", "")  # "LM Studio"
+    model = body.get("model") or "gemma4:2b"
     messages = body.get("messages", [])
 
     provider_configs = {
@@ -610,7 +788,7 @@ async def llm_chat(body: dict):
                 "role": "assistant",
                 "content": (
                     f"*(Notice: {provider.capitalize()} is not running on port {port})*\n\n"
-                    "The **demo video pipeline is fully functional without Ollama** — Playwright capture, "
+                    "The **demo video pipeline is fully functional without Ollama** - Playwright capture, "
                     "speech-mcp voiceover, and FFmpeg video composition do not require an LLM.\n\n"
                     f"To enable interactive AI chat, start the service:\n"
                     f"```bash\n{provider.lower()} serve\n```"

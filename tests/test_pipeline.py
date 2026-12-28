@@ -25,7 +25,7 @@ async def test_composer_no_video():
 async def test_composer_no_ffmpeg(tmp_path):
     video = tmp_path / "recording.webm"
     video.write_text("fake")
-    with patch.object(composer, "_FFMPEG_PATH", None):
+    with patch.object(composer, "find_ffmpeg", return_value=None):
         result = await composer.compose({"title": "test"}, str(video), None, str(tmp_path))
         assert result["success"] is False
         assert "FFmpeg not found" in result.get("error", "")
@@ -45,7 +45,7 @@ def test_build_audio_graph_music_only_fixed_volume_no_duck():
     """Nothing to duck against without a voice track - just turn it down."""
     graph, out = composer._build_audio_graph(None, 1)
     assert out == "[aout]"
-    assert graph == "[1:a]volume=0.35[aout]"
+    assert graph == "[1:a]volume=0.35,apad[aout]"
 
 
 def test_build_audio_graph_both_ducks_music_under_voice():

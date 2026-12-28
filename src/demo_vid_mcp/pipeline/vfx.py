@@ -15,7 +15,7 @@ from pathlib import Path
 from fastmcp import Client
 from fastmcp.exceptions import ToolError
 
-from demo_vid_mcp.pipeline.composer import _FFMPEG_PATH
+from demo_vid_mcp.pipeline.composer import find_ffmpeg
 
 logger = logging.getLogger("demo-vid-mcp.vfx")
 
@@ -86,6 +86,65 @@ async def _vfx_transition_once(
         return {"success": False, "error": f"Could not reach vfx-mcp at {vfx_mcp_url}: {e}"}
 
 
+async def fit_clips(segments: list[dict], tail: float) -> list[str]:
+    """Cut each clip to the time the script gives it, so picture and voice stay in step.
+
+    A raw clip also holds the page load ("lead"), and a transition overlaps two clips.
+    Both moved the picture away from the narration, a bit more with every page. `tail`
+    is the overlap: every clip but the last gets that much of its last frame added.
+    A clip that cannot be cut is used as it is.
+
+    segments: [{"path": str, "lead": seconds, "seconds": seconds}]
+    """
+    ffmpeg = find_ffmpeg()
+    fitted = []
+    for i, seg in enumerate(segments):
+        source = Path(seg["path"]).resolve()
+        length = float(seg["seconds"]) + (tail if i < len(segments) - 1 else 0)
+        if not ffmpeg or length <= 0:
+            fitted.append(str(source))
+            continue
+        target = source.with_name(f"clip_{i}.mkv")
+        proc = await asyncio.create_subprocess_exec(
+            ffmpeg,
+            "-y",
+            "-loglevel",
+            "error",
+            "-i",
+            str(source),
+            "-vf",
+            f"trim=start={float(seg['lead']):.3f},setpts=PTS-STARTPTS,fps=25,"
+            "tpad=stop_mode=clone:stop=-1",
+            "-t",
+            f"{length:.3f}",
+            "-an",
+            "-c:v",
+            "libx264",
+            "-preset",
+            "veryfast",
+            "-crf",
+            "14",
+            str(target),
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+        )
+        try:
+            _, stderr = await asyncio.wait_for(proc.communicate(), timeout=300)
+        except TimeoutError:
+            proc.kill()
+            await proc.wait()
+            stderr = b"timed out"
+        if proc.returncode == 0:
+            fitted.append(str(target))
+            source.unlink(missing_ok=True)
+        else:
+            logger.warning("Could not fit %s: %s", source.name, stderr.decode(errors="replace"))
+            target.unlink(missing_ok=True)
+            fitted.append(str(source))
+    return fitted
+
+
 async def _plain_concat(clips: list[str], output_path: str) -> dict:
     """Hard-cut join via FFmpeg's concat demuxer (stream copy, no re-encode).
 
@@ -94,13 +153,14 @@ async def _plain_concat(clips: list[str], output_path: str) -> dict:
     fails partway through a multi-clip stitch. Requires FFmpeg (already a
     hard dependency of the compose stage).
     """
-    if not _FFMPEG_PATH:
+    ffmpeg = find_ffmpeg()
+    if not ffmpeg:
         return {"success": False, "error": "FFmpeg not found - cannot concatenate clips"}
     list_file = Path(output_path).with_suffix(".concat.txt")
     escaped = [str(Path(c).resolve()).replace("'", r"'\''") for c in clips]
     list_file.write_text("\n".join(f"file '{c}'" for c in escaped), encoding="utf-8")
     cmd = [
-        _FFMPEG_PATH,
+        ffmpeg,
         "-y",
         "-f",
         "concat",
@@ -163,14 +223,15 @@ async def stitch_clips(
     # this process.
     out_dir = Path(output_dir).resolve()
     clips = [str(Path(c).resolve()) for c in clips]
-    fallback_path = str(out_dir / "recording.webm")
+    suffix = Path(clips[0]).suffix
+    fallback_path = str(out_dir / f"recording{suffix}")
     merge_files: list[Path] = []
 
     if vfx_mcp_url and transition != "none":
         merged = clips[0]
         used_transitions = True
         for i in range(1, len(clips)):
-            tmp_out = out_dir / f"_vfx_merge_{i}.webm"
+            tmp_out = out_dir / f"_vfx_merge_{i}{suffix}"
             merge_files.append(tmp_out)
             result = await _vfx_transition(
                 merged, clips[i], str(tmp_out), transition, duration, vfx_mcp_url

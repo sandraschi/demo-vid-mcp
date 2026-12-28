@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import shutil
 import subprocess
 from pathlib import Path
@@ -17,6 +18,7 @@ def _find_ffmpeg() -> str | None:
     candidates = [
         shutil.which("ffmpeg"),
         str(Path.home() / "scoop" / "shims" / "ffmpeg.exe"),
+        str(Path(os.environ.get("LOCALAPPDATA", "")) / "Microsoft/WinGet/Links/ffmpeg.exe"),
         "C:\\Program Files\\FFmpeg\\bin\\ffmpeg.exe",
         "C:\\ffmpeg\\bin\\ffmpeg.exe",
     ]
@@ -27,6 +29,14 @@ def _find_ffmpeg() -> str | None:
 
 
 _FFMPEG_PATH = _find_ffmpeg()
+
+
+def find_ffmpeg() -> str | None:
+    """FFmpeg's path. Looks again while it is missing, so installing it needs no restart."""
+    global _FFMPEG_PATH
+    if not _FFMPEG_PATH:
+        _FFMPEG_PATH = _find_ffmpeg()
+    return _FFMPEG_PATH
 
 
 def _find_font() -> str | None:
@@ -74,8 +84,8 @@ def generate_subtitles(
     seg_idx = 0
 
     for step in steps:
-        wait_s = float(step.get("wait", 2.0))
         say_text = (step.get("say") or "").strip()
+        wait_s = float(step.get("wait") or (2.0 if say_text else 0))
         if say_text:
             start_s = current_s
             if segment_durations is not None and seg_idx < len(segment_durations):
@@ -87,10 +97,9 @@ def generate_subtitles(
             seg_idx += 1
 
             def fmt_time(sec: float, decimal_sep: str) -> str:
-                hours = int(sec // 3600)
-                mins = int((sec % 3600) // 60)
-                secs = int(sec % 60)
-                ms = int(round((sec - int(sec)) * 1000))
+                secs, ms = divmod(round(sec * 1000), 1000)
+                mins, secs = divmod(secs, 60)
+                hours, mins = divmod(mins, 60)
                 return f"{hours:02d}:{mins:02d}:{secs:02d}{decimal_sep}{ms:03d}"
 
             vtt_start, vtt_end = fmt_time(start_s, "."), fmt_time(end_s, ".")
@@ -123,12 +132,13 @@ def generate_subtitles(
 
 async def extract_poster(video_path: Path, output_dir: Path) -> Path | None:
     """Extract a high-quality poster frame from the composed video."""
-    if not _FFMPEG_PATH or not video_path.exists():
+    ffmpeg = find_ffmpeg()
+    if not ffmpeg or not video_path.exists():
         return None
     poster_path = output_dir / "poster.jpg"
     try:
         cmd = [
-            _FFMPEG_PATH,
+            ffmpeg,
             "-y",
             "-ss",
             "00:00:01.500",
@@ -172,6 +182,9 @@ def _build_audio_graph(
       sidechaincompress when both are present - the "voiceover ducking"
       this pipeline's release notes always claimed but never implemented
       until real music-generation support existed.
+
+    The voiceover is as long as the picture, so with one the mix ends with it. Without one
+    the mix is padded with silence and compose() cuts it at the end of the picture.
     """
     sfx = sfx or []
 
@@ -180,7 +193,7 @@ def _build_audio_graph(
     if voice_idx is not None and music_idx is None and not sfx:
         return None, f"{voice_idx}:a"
     if voice_idx is None and music_idx is not None and not sfx:
-        return f"[{music_idx}:a]volume=0.35[aout]", "[aout]"
+        return f"[{music_idx}:a]volume=0.35,apad[aout]", "[aout]"
 
     parts: list[str] = []
     pads: list[str] = []
@@ -213,8 +226,9 @@ def _build_audio_graph(
         weights.append("1.0")
 
     inputs = "".join(f"[{p}]" for p in pads)
+    length, pad = ("first", "") if voice_idx is not None else ("longest", ",apad")
     parts.append(
-        f"{inputs}amix=inputs={len(pads)}:duration=first:weights={' '.join(weights)}[aout]"
+        f"{inputs}amix=inputs={len(pads)}:duration={length}:weights={' '.join(weights)}{pad}[aout]"
     )
     return ";".join(parts), "[aout]"
 
@@ -243,10 +257,10 @@ async def compose(
     ## Return Format
     {"success": bool, "mp4_path": str | None, "poster_path": str | None, "vtt_path": str | None, "srt_path": str | None, "message": str}
     """
-    out_dir = Path(output_dir)
+    out_dir = Path(output_dir).resolve()
     out_dir.mkdir(parents=True, exist_ok=True)
     output = out_dir / "final.mp4"
-    title = script.get("title", "Demo Video")
+    title = " ".join(str(script.get("title") or "Demo Video").split())
 
     if not video_path or not Path(video_path).exists():
         return {
@@ -255,7 +269,8 @@ async def compose(
             "suggestions": ["Run recording stage first"],
         }
 
-    if not _FFMPEG_PATH:
+    ffmpeg = find_ffmpeg()
+    if not ffmpeg:
         return {
             "success": False,
             "error": "FFmpeg not found - cannot compose video",
@@ -273,24 +288,25 @@ async def compose(
         if c.get("audio_path") and Path(c["audio_path"]).exists()
     ]
 
+    title_file = out_dir / ".title.txt"
     try:
-        safe_title = title.replace("\\", r"\\").replace("'", r"\'").replace(":", r"\:")
-        cmd = [_FFMPEG_PATH, "-y", "-i", str(video_path)]
+        title_file.write_text(title, encoding="utf-8")
+        cmd = [ffmpeg, "-y", "-loglevel", "error", "-i", str(Path(video_path).resolve())]
 
         next_input = 1
         voice_idx = None
         music_idx = None
         sfx_idx_starts: list[tuple[int, float]] = []
         if audio_file:
-            cmd += ["-i", str(audio_file)]
+            cmd += ["-i", str(audio_file.resolve())]
             voice_idx = next_input
             next_input += 1
         if music_file:
-            cmd += ["-i", str(music_file)]
+            cmd += ["-i", str(music_file.resolve())]
             music_idx = next_input
             next_input += 1
         for sfx_path, start in sfx_files:
-            cmd += ["-i", str(sfx_path)]
+            cmd += ["-i", str(sfx_path.resolve())]
             sfx_idx_starts.append((next_input, start))
             next_input += 1
 
@@ -306,9 +322,11 @@ async def compose(
             # fontfile= bypasses fontconfig's default-font lookup entirely -
             # required on Windows (see _find_font()). Escape backslashes and
             # the drive-letter colon per FFmpeg filtergraph syntax.
+            # The title comes from a file: quotes, commas and % in it would
+            # otherwise be read as filter syntax.
             safe_font = _FONT_PATH.replace("\\", "/").replace(":", r"\:")
             drawtext = (
-                f"drawtext=fontfile='{safe_font}':text='{safe_title}':"
+                f"drawtext=fontfile='{safe_font}':textfile={title_file.name}:expansion=none:"
                 "fontsize=24:fontcolor=white:x=10:y=10"
             )
             cmd += ["-vf", drawtext]
@@ -321,6 +339,8 @@ async def compose(
         cmd += ["-map", "0:v"]
         if audio_map:
             cmd += ["-map", audio_map, "-c:a", "aac", "-b:a", "128k"]
+            if voice_idx is None:
+                cmd += ["-shortest"]
         else:
             cmd += ["-an"]
         cmd += [
@@ -338,12 +358,19 @@ async def compose(
         ]
         proc = await asyncio.create_subprocess_exec(
             *cmd,
+            cwd=out_dir,  # the title file is given by name only
+            stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
         )
-        _, stderr = await asyncio.wait_for(proc.communicate(), timeout=300)
+        try:
+            _, stderr = await asyncio.wait_for(proc.communicate(), timeout=300)
+        except TimeoutError:
+            proc.kill()
+            await proc.wait()
+            raise
         if proc.returncode != 0:
-            logger.error("FFmpeg failed: %s", stderr.decode()[:500])
+            logger.error("FFmpeg failed: %s", stderr.decode(errors="replace")[-500:])
             return {
                 "success": False,
                 "error": f"Composition failed (FFmpeg exit {proc.returncode})",
@@ -374,3 +401,5 @@ async def compose(
         return {"success": False, "error": "Composition timed out after 5 minutes"}
     except Exception as e:
         return {"success": False, "error": str(e)}
+    finally:
+        title_file.unlink(missing_ok=True)

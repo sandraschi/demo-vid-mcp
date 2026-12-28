@@ -6,12 +6,19 @@ import asyncio
 import json
 import logging
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
+from urllib.parse import urlparse
 
 from demo_vid_mcp.config import config
-from demo_vid_mcp.pipeline.vfx import DEFAULT_TRANSITION, stitch_clips
+from demo_vid_mcp.pipeline.vfx import (
+    DEFAULT_TRANSITION,
+    DEFAULT_TRANSITION_DURATION,
+    fit_clips,
+    stitch_clips,
+)
 
 logger = logging.getLogger("demo-vid-mcp.recorder")
 
@@ -22,14 +29,12 @@ def _find_capture_script() -> Path | None:
     `Path(__file__).resolve().parents[3]` only makes sense for a real
     source-tree layout; inside a PyInstaller-frozen backend.exe, __file__
     resolves somewhere under a temp extraction dir with no "scripts/"
-    sibling, so that alone always fails once installed. When Tauri spawns
-    the backend it sets cwd to the install directory (see backend.rs
-    spawn_backend), so a bundled resources/playwright-capture.js is
-    reachable via Path.cwd() there - same pattern as _find_ffmpeg().
+    sibling, so that alone always fails once installed. The installer puts
+    the script beside the backend.exe, in the app's resources folder.
     """
     candidates = [
         Path(__file__).resolve().parents[3] / "scripts" / "playwright-capture.js",
-        Path.cwd() / "resources" / "playwright-capture.js",
+        Path(sys.executable).resolve().parent / "playwright-capture.js",
         Path(sys.executable).resolve().parent / "resources" / "playwright-capture.js",
     ]
     for c in candidates:
@@ -46,28 +51,27 @@ def _node_path_env() -> dict[str, str]:
     exists; does not bundle Playwright/Chromium into the installer itself
     (~300MB+) - that remains a separate, deliberate packaging decision.
     """
+    from demo_vid_mcp.pipeline.prerequisites import find_playwright
+
     env = os.environ.copy()
-    extra = []
-    try:
-        result = subprocess.run(
-            ["npm", "root", "-g"],
-            capture_output=True,
-            text=True,
-            timeout=5,
-            shell=True,
-        )
-        if result.returncode == 0:
-            global_root = result.stdout.strip()
-            if global_root and Path(global_root).exists():
-                extra.append(global_root)
-    except Exception:
-        pass
-    if extra:
+    folder = find_playwright()
+    if folder:
         existing = env.get("NODE_PATH", "")
-        env["NODE_PATH"] = (
-            os.pathsep.join([*extra, existing]) if existing else os.pathsep.join(extra)
-        )
+        env["NODE_PATH"] = os.pathsep.join([str(folder), existing]) if existing else str(folder)
     return env
+
+
+async def _answers(url: str) -> bool:
+    """True when something accepts connections at this address."""
+    parsed = urlparse(url)
+    try:
+        _, writer = await asyncio.wait_for(
+            asyncio.open_connection(parsed.hostname, parsed.port or 80), timeout=2
+        )
+        writer.close()
+        return True
+    except (OSError, TimeoutError):
+        return False
 
 
 def _capture_timeout(steps: list[dict]) -> int:
@@ -78,8 +82,9 @@ def _capture_timeout(steps: list[dict]) -> int:
     produce 50s+ of narrated content - the capture genuinely needs that
     long to run, plus browser launch and per-page navigation overhead.
     """
-    content_seconds = sum(float(s.get("wait", 0)) for s in steps)
-    return max(45, round(content_seconds) + 60)
+    content_seconds = sum(float(s.get("wait") or 0) for s in steps)
+    pages = sum(1 for s in steps if s.get("action") == "goto")
+    return max(45, round(content_seconds) + 60 + 5 * pages)
 
 
 async def record(script: dict, output_dir: str, theme: str = "dark") -> dict:
@@ -117,9 +122,18 @@ async def record(script: dict, output_dir: str, theme: str = "dark") -> dict:
             ],
         }
 
+    node = shutil.which("node")
+    if node is None:
+        return {
+            "success": False,
+            "error": "Node.js not found - it runs the browser that is recorded",
+            "suggestions": ["Install Node.js: winget install OpenJS.NodeJS.LTS"],
+        }
+
     # Fresh output directory - delete stale files from prior runs
-    for old in Path(output_dir).glob("*.webm"):
-        old.unlink(missing_ok=True)
+    for pattern in ("*.webm", "*.mkv"):
+        for old in Path(output_dir).glob(pattern):
+            old.unlink(missing_ok=True)
 
     steps_file = Path(output_dir) / ".capture-steps.json"
     steps_file.write_text(json.dumps(steps), encoding="utf-8")
@@ -138,8 +152,9 @@ async def record(script: dict, output_dir: str, theme: str = "dark") -> dict:
         resolution,
         capture_timeout,
     )
+    env = await asyncio.to_thread(_node_path_env)
     proc = await asyncio.create_subprocess_exec(
-        "node",
+        node,
         str(capture_js),
         str(steps_file),
         output_base,
@@ -148,7 +163,7 @@ async def record(script: dict, output_dir: str, theme: str = "dark") -> dict:
         resolution,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.PIPE,
-        env=_node_path_env(),
+        env=env,
     )
 
     try:
@@ -170,7 +185,9 @@ async def record(script: dict, output_dir: str, theme: str = "dark") -> dict:
     logger.info("Playwright exited with code %d", proc.returncode)
 
     if proc.returncode != 0:
-        err_text = stderr.decode()[:500] if stderr else f"Exit code {proc.returncode}"
+        err_text = (
+            stderr.decode(errors="replace")[:500] if stderr else f"Exit code {proc.returncode}"
+        )
         return {
             "success": False,
             "error": err_text,
@@ -180,13 +197,18 @@ async def record(script: dict, output_dir: str, theme: str = "dark") -> dict:
     # playwright-capture.js records one clip per page-visit segment (a run
     # of steps starting at a "goto"), listed in order in <output_base>.clips.json,
     # so real crossfade/wipe/slide transitions can run between pages instead
-    # of one flat capture. Single-segment scripts get exactly one clip,
-    # already renamed to recording.webm by the capture script itself.
+    # of one flat capture.
     manifest_path = Path(f"{output_base}.clips.json")
+    transition = script.get("transition_style") or DEFAULT_TRANSITION
+    if not config.vfx_mcp_url or not await _answers(config.vfx_mcp_url):
+        transition = "none"  # known before the clips are cut: a hard cut has no overlap
     clips: list[str] = []
+    segments: list[dict] = []
     if manifest_path.exists():
         try:
-            clips = json.loads(manifest_path.read_text(encoding="utf-8"))
+            segments = json.loads(manifest_path.read_text(encoding="utf-8"))
+            overlap = 0 if transition == "none" else DEFAULT_TRANSITION_DURATION
+            clips = await fit_clips(segments, overlap)
         except (json.JSONDecodeError, OSError) as e:
             logger.warning("Failed to read clips manifest %s: %s", manifest_path, e)
         finally:
@@ -212,8 +234,7 @@ async def record(script: dict, output_dir: str, theme: str = "dark") -> dict:
     transition_style = "cut"
     transition_note = "single page-visit clip, nothing to transition"
     if len(clips) > 1:
-        transition = script.get("transition_style", DEFAULT_TRANSITION)
-        transition_style = transition
+        transition_style = "cut" if transition == "none" else transition
         stitch_result = await stitch_clips(
             clips, output_dir, config.vfx_mcp_url, transition=transition
         )
@@ -224,14 +245,15 @@ async def record(script: dict, output_dir: str, theme: str = "dark") -> dict:
                 "suggestions": ["Check FFmpeg is installed - required even without vfx-mcp"],
             }
         used_transitions = bool(stitch_result.get("used_transitions"))
-        transition_note = (
-            ""
-            if used_transitions
-            else (
+        if used_transitions:
+            transition_note = ""
+        elif script.get("transition_style") == "none":
+            transition_note = "the script asks for plain cuts"
+        else:
+            transition_note = (
                 f"vfx-mcp not reachable at {config.vfx_mcp_url or '(unset)'} "
-                f"or the {transition} call failed; clips were hard-cut"
+                f"or the transition call failed; clips were hard-cut"
             )
-        )
         logger.info(
             "Stitched %d clips (transitions=%s)", len(clips), stitch_result["used_transitions"]
         )

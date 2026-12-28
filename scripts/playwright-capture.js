@@ -14,8 +14,10 @@
  * tab) in the same recording context, and closing a page finalizes its own
  * .webm. This lets recorder.py/pipeline/vfx.py join the clips with real
  * crossfade/wipe/slide transitions between pages instead of a single flat
- * capture. Emits <output-base>.clips.json listing the resulting clip paths
- * in order; recorder.py stitches them.
+ * capture. Emits <output-base>.clips.json listing the resulting clips in
+ * order; recorder.py stitches them. Each entry is {path, lead, seconds}:
+ * lead is the page load at the start of the clip, seconds the time the
+ * script gives this page - recorder.py cuts the clip to exactly that.
  */
 const { chromium } = require("playwright");
 const fs = require("fs");
@@ -101,6 +103,8 @@ async function main() {
 
   const clips = [];
   let currentPage = null;
+  let lead = 0;
+  let seconds = 0;
 
   async function finalizeSegment() {
     if (!currentPage) return;
@@ -108,18 +112,21 @@ async function main() {
     await currentPage.close();
     if (video) {
       try {
-        clips.push(await video.path());
+        clips.push({ path: await video.path(), lead, seconds });
       } catch (err) {
         console.error("Failed to finalize clip:", err.message);
       }
     }
     currentPage = null;
+    lead = 0;
+    seconds = 0;
   }
 
   for (const step of steps) {
     try {
       if (step.action === "goto") {
         await finalizeSegment();
+        const opened = Date.now();
         currentPage = await context.newPage();
         const resp = await currentPage.goto(step.url, { waitUntil: "load", timeout: 15000 });
         if (resp && resp.status() >= 400) {
@@ -131,6 +138,7 @@ async function main() {
           console.error(`Blank page at ${step.url} — target webapp may not be running`);
           process.exit(1);
         }
+        lead = (Date.now() - opened) / 1000;
       } else {
         if (!currentPage) currentPage = await context.newPage();
         switch (step.action) {
@@ -303,6 +311,7 @@ async function main() {
         }
       }
       if (step.wait) await currentPage.waitForTimeout(step.wait * 1000);
+      seconds += Number(step.wait) || 0;
     } catch (err) {
       console.error("Step failed:", step.action, err.message);
       process.exit(1);
@@ -313,15 +322,7 @@ async function main() {
   await context.close();
   await browser.close();
 
-  const manifestPath = `${outputBase}.clips.json`;
-  if (clips.length === 1) {
-    const dst = outputBase.endsWith(".webm") ? outputBase : `${outputBase}.webm`;
-    try {
-      fs.renameSync(clips[0], dst);
-      clips[0] = dst;
-    } catch { /* keep original path if rename fails */ }
-  }
-  fs.writeFileSync(manifestPath, JSON.stringify(clips));
+  fs.writeFileSync(`${outputBase}.clips.json`, JSON.stringify(clips));
 
   process.exit(0);
 }

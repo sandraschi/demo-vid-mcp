@@ -141,15 +141,16 @@ def _atempo(path: Path, speed: float, out_path: Path) -> bool:
     if abs(speed - 1.0) < 1e-6:
         return True
     try:
-        from demo_vid_mcp.pipeline.composer import _FFMPEG_PATH
+        from demo_vid_mcp.pipeline.composer import find_ffmpeg
     except Exception:  # pragma: no cover - import cycle safety
         return False
-    if not _FFMPEG_PATH:
+    ffmpeg = find_ffmpeg()
+    if not ffmpeg:
         return False
     try:
         proc = subprocess.run(  # noqa: S603 - fixed argv, absolute binary, no shell
             [
-                str(_FFMPEG_PATH),
+                ffmpeg,
                 "-y",
                 "-loglevel",
                 "error",
@@ -169,6 +170,17 @@ def _atempo(path: Path, speed: float, out_path: Path) -> bool:
         logger.warning("atempo exited %d: %s", proc.returncode, proc.stderr[-300:])
         return False
     return True
+
+
+def _silent_segment(text: str, path: Path) -> float:
+    """Silence as long as the line would take to speak. Returns the seconds.
+
+    Stands in for a line whose TTS failed: without it every later line moved to the
+    page before its own.
+    """
+    seconds = max(MIN_STEP_WAIT_S, len(text.split()) / 2.5)
+    AudioSegment.silent(duration=int(seconds * 1000)).export(str(path), format="wav")
+    return seconds
 
 
 async def generate_voiceover(
@@ -195,7 +207,7 @@ async def generate_voiceover(
         }
 
     steps = script.get("steps", [])
-    say_segments = [s["say"] for s in steps if s.get("say")]
+    say_segments = [text for s in steps if (text := (s.get("say") or "").strip())]
     if not say_segments:
         return {"success": True, "audio_path": None, "message": "No speech segments - silent video"}
 
@@ -203,13 +215,15 @@ async def generate_voiceover(
     audio_paths: list[Path] = []
     segment_durations: list[float] = []
     slowed = 0
+    failed = 0
     async with httpx.AsyncClient(timeout=60) as client:
         for i, text in enumerate(say_segments):
+            dur = None
+            seg_path = Path(output_dir) / f"segment_{i}.wav"
             try:
                 params = {"text": text, "voice_id": script.get("voice", "heart")}
                 r = await client.get(f"{speech_mcp_url}/api/v1/tts/wav", params=params)
                 if r.status_code == 200 and len(r.content) > 100:
-                    seg_path = Path(output_dir) / f"segment_{i}.wav"
                     seg_path.write_bytes(r.content)
                     if abs(speed - 1.0) > 1e-6:
                         slower = seg_path.with_name(f"segment_{i}_{speed:g}x.wav")
@@ -217,11 +231,8 @@ async def generate_voiceover(
                             seg_path.unlink(missing_ok=True)
                             seg_path = slower
                             slowed += 1
-                    audio_paths.append(seg_path)
                     dur = wav_duration_s(seg_path)
-                    if dur is not None:
-                        segment_durations.append(dur)
-                    else:
+                    if dur is None:
                         logger.warning("Could not probe TTS duration for seg %d", i)
                 else:
                     logger.warning(
@@ -229,8 +240,16 @@ async def generate_voiceover(
                     )
             except httpx.RequestError as e:
                 logger.warning("TTS request failed for segment %d: %s", i, e)
+            if dur is None:
+                failed += 1
+                seg_path = Path(output_dir) / f"segment_{i}.wav"
+                dur = _silent_segment(text, seg_path)
+            audio_paths.append(seg_path)
+            segment_durations.append(dur)
 
-    if not audio_paths:
+    if failed == len(say_segments):
+        for path in audio_paths:
+            path.unlink(missing_ok=True)
         return {
             "success": False,
             "error": "No voiceover segments generated",
@@ -248,7 +267,8 @@ async def generate_voiceover(
         "say_count": len(say_segments),
         "speed": speed,
         "slowed_segments": slowed,
-        "message": f"{len(audio_paths)}/{len(say_segments)} segments at {speed:g}x",
+        "failed_segments": failed,
+        "message": f"{len(say_segments) - failed}/{len(say_segments)} segments at {speed:g}x",
     }
 
 
@@ -290,7 +310,7 @@ def assemble_voiceover(
     # page appears. If a line overruns its page (only possible without
     # alignment), the bed grows to hold it and `overrun` says by how much,
     # instead of silently shifting every later line.
-    last_end = (timeline["starts"][-1] if timeline["starts"] else 0.0) + durations[-1]
+    last_end = (timeline["starts"][-1] + durations[-1]) if timeline["starts"] else 0.0
     bed_s = max(timeline["total"], round(last_end, 3))
     bed = AudioSegment.silent(duration=int(bed_s * 1000))
     for i, path in enumerate(paths):
