@@ -1,6 +1,6 @@
 use std::fs::{self, OpenOptions};
 use std::io::{BufRead, BufReader, Write};
-use std::net::{SocketAddr, TcpStream};
+use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::str::FromStr;
@@ -13,18 +13,20 @@ use tauri::{AppHandle, Emitter, Manager};
 
 pub struct BackendProcess(pub Mutex<Option<Child>>);
 
-// -- PER-REPO: Customize these constants --
 const BACKEND_NAME: &str = "demo-vid-mcp-backend.exe";
-const BACKEND_PORT: u16 = 11134;
+// Operator backend port (claimed as demo-vid-mcp-native). Never the dev backend port 11134:
+// the installed app and `start.ps1` must run side by side. Keep in sync with
+// tauri.conf.json (CSP), webapp/src/lib/api.ts and scripts/cua-nsis-config.json.
+const BACKEND_PORT: u16 = 11355;
 const BACKEND_TAG: &str = "demo-vid-mcp-backend-x86_64-pc-windows-msvc.exe";
-const ENV_PORT: &str = "PORT";
+const ENV_PORT: &str = "MCP_PORT";
 const ENV_HOST: &str = "HOST";
 const ENV_TAURI: &str = "DEMO_VID_MCP_TAURI";
+#[cfg(windows)]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 fn dev_backend_path() -> Option<PathBuf> {
-    if !cfg!(debug_assertions) {
-        return None;
-    }
+    if !cfg!(debug_assertions) { return None; }
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("binaries")
         .join(BACKEND_TAG);
@@ -43,47 +45,13 @@ fn log_line(app: &AppHandle, message: &str) {
 }
 
 fn resolve_bundled_backend(app: &AppHandle) -> Result<PathBuf, String> {
-    let mut tried = Vec::new();
-
-    if let Ok(path) = app.path().resolve(BACKEND_NAME, BaseDirectory::Resource) {
-        tried.push(path.display().to_string());
-        if path.exists() {
-            return Ok(path);
-        }
-    }
-
-    let resources_path = format!("resources/{BACKEND_NAME}");
-    if let Ok(path) = app.path().resolve(&resources_path, BaseDirectory::Resource) {
-        tried.push(path.display().to_string());
-        if path.exists() {
-            return Ok(path);
-        }
-    }
-
-    if let Ok(dir) = app.path().executable_dir() {
-        let path = dir.join("resources").join(BACKEND_NAME);
-        tried.push(path.display().to_string());
-        if path.exists() {
-            return Ok(path);
-        }
-    }
-
-    Err(format!("bundled backend missing from resources (tried: {})", tried.join("; ")))
-}
-
-fn install_dir_from_backend(path: &PathBuf) -> PathBuf {
-    if let Some(parent) = path.parent() {
-        if parent
-            .file_name()
-            .is_some_and(|name| name.eq_ignore_ascii_case("resources"))
-        {
-            if let Some(install_dir) = parent.parent() {
-                return install_dir.to_path_buf();
-            }
-        }
-        return parent.to_path_buf();
-    }
-    PathBuf::from(".")
+    // Only resources/: an old copy beside the app would survive updates and run under a newer app.
+    let path = app
+        .path()
+        .resolve(format!("resources/{BACKEND_NAME}"), BaseDirectory::Resource)
+        .map_err(|e| format!("no resource folder: {e}"))?;
+    if path.exists() { return Ok(path); }
+    Err(format!("bundled backend missing: {}", path.display()))
 }
 
 pub fn materialize_backend(app: &AppHandle) -> Result<PathBuf, String> {
@@ -91,102 +59,53 @@ pub fn materialize_backend(app: &AppHandle) -> Result<PathBuf, String> {
         log_line(app, &format!("using dev backend: {}", dev_path.display()));
         return Ok(dev_path);
     }
-
     let bundled = resolve_bundled_backend(app)?;
     log_line(app, &format!("using bundled backend: {}", bundled.display()));
-    Ok(bundled)
+    // Strip Windows extended-length prefix
+    let s = bundled.to_string_lossy().to_string();
+    let clean = s.strip_prefix("\\\\?\\").map(PathBuf::from).unwrap_or(bundled.clone());
+    Ok(clean)
 }
 
-/// Multi-layer kill + poll: image-name kill (catches zombies not holding the
-/// port), then port-holder kill (precise PID kill via the port), a poll loop
-/// up to 240s with a re-kill at 5s and a UAC-elevated escalation at 15s if
-/// the port is still occupied. Only ever targets `demo-vid-mcp-backend`/
-/// `demo-vid-mcp-native` processes or the specific PID squatting our port —
-/// never a blind `taskkill` sweep of unrelated processes (see
-/// TAURI_PRODUCTION_PITFALLS.md #608: this exact pattern once killed Docker
-/// Desktop's wslrelay because it happened to be on the target port).
+#[cfg(windows)]
+fn taskkill(args: &[&str]) {
+    use std::os::windows::process::CommandExt;
+    let _ = Command::new("taskkill.exe")
+        .args(args)
+        .creation_flags(CREATE_NO_WINDOW)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+}
+
+/// Wait until the port can be bound; if it is taken, kill a leftover backend of this app.
 ///
-/// `free_port` runs from *inside* the currently-running `demo-vid-mcp-native`
-/// process (spawn_backend is called from setup(), i.e. on the process's own
-/// startup) — so a plain `Stop-Process -Name 'demo-vid-mcp-native'` matches
-/// and kills the caller itself (process-name matching has no "not me"
-/// concept). Every native-image kill below excludes `$env:PID_SELF` for this
-/// reason; the backend-image kill needs no such exclusion since
-/// demo-vid-mcp-backend.exe is always a distinct child process.
+/// Image-name only: never kill whoever owns the port (TAURI_PRODUCTION_PITFALLS.md section 15)
+/// and never this app's own exe (section 16 #8). Only when the port is taken, because the same
+/// exe can be another MCP client's stdio server ("Register in AI tools" in the installer).
 fn free_port(port: u16) -> bool {
-    #[cfg(windows)]
-    {
-        let self_pid = std::process::id();
-        let img_kill = format!(
-            "Stop-Process -Name 'demo-vid-mcp-backend' -Force -ErrorAction SilentlyContinue; \
-             Get-Process -Name 'demo-vid-mcp-native' -ErrorAction SilentlyContinue \
-             | Where-Object {{ $_.Id -ne {self_pid} }} | Stop-Process -Force -ErrorAction SilentlyContinue; \
-             taskkill /F /IM demo-vid-mcp-backend.exe /T 2>$null; \
-             Get-Process -Name 'demo-vid-mcp-native' -ErrorAction SilentlyContinue \
-             | Where-Object {{ $_.Id -ne {self_pid} }} \
-             | ForEach-Object {{ taskkill /F /PID $_.Id /T 2>$null }}"
-        );
-        let _ = Command::new("powershell.exe")
-            .args(["-NoProfile", "-Command", &img_kill])
-            .stdout(Stdio::null()).stderr(Stdio::null())
-            .status();
-
-        let port_kill = format!(
-            "Get-NetTCPConnection -LocalPort {port} -ErrorAction SilentlyContinue \
-            | ForEach-Object {{ taskkill /F /PID `$_.OwningProcess /T 2>$null }}"
-        );
-        let _ = Command::new("powershell.exe")
-            .args(["-NoProfile", "-Command", &port_kill])
-            .stdout(Stdio::null()).stderr(Stdio::null())
-            .status();
-
-        let poll_script = format!(
-            "if (Get-NetTCPConnection -LocalPort {port} -ErrorAction SilentlyContinue) {{ 1 }} else {{ 0 }}"
-        );
-        for i in 0..240 {
-            let output = Command::new("powershell.exe")
-                .args(["-NoProfile", "-Command", &poll_script])
-                .stdout(Stdio::piped()).stderr(Stdio::null())
-                .output();
-            let occupied = output.ok().and_then(|o| {
-                String::from_utf8(o.stdout).ok().and_then(|s| s.trim().parse::<u32>().ok())
-            }).unwrap_or(1);
-            if occupied == 0 {
-                return true;
-            }
-
-            if i == 5 {
-                let _ = Command::new("powershell.exe")
-                    .args(["-NoProfile", "-Command", &img_kill])
-                    .status();
-                let _ = Command::new("powershell.exe")
-                    .args(["-NoProfile", "-Command", &port_kill])
-                    .status();
-            }
-            if i == 15 {
-                let elevated = format!(
-                    "Start-Process powershell -Verb RunAs -WindowStyle Hidden -ArgumentList \
-                     '-NoProfile -Command \"Stop-Process -Name demo-vid-mcp-backend -Force -ErrorAction SilentlyContinue; \
-                     taskkill /F /IM demo-vid-mcp-backend.exe /T 2>$null; \
-                     Get-NetTCPConnection -LocalPort {port} -ErrorAction SilentlyContinue | \
-                     ForEach-Object {{ taskkill /F /PID $_.OwningProcess /T 2>$null }}\"'"
-                );
-                let _ = Command::new("powershell.exe")
-                    .args(["-NoProfile", "-Command", &elevated])
-                    .status();
-            }
-            thread::sleep(Duration::from_secs(1));
+    for attempt in 0..240 {
+        // The same bind the backend is about to do.
+        if TcpListener::bind(("127.0.0.1", port)).is_ok() {
+            return true;
         }
-        false
+        if attempt == 0 {
+            #[cfg(windows)]
+            taskkill(&["/F", "/T", "/IM", BACKEND_NAME]);
+        }
+        thread::sleep(Duration::from_millis(500));
     }
-    #[cfg(not(windows))]
-    {
-        true
-    }
+    false
 }
 
-fn stop_managed_child(state: &BackendProcess) {
+/// Stops the backend with its whole process tree: the PyInstaller onefile exe is only a
+/// launcher, and killing it alone leaves the real server running (BUG-136).
+pub fn stop_managed_child(state: &BackendProcess) {
     if let Some(mut child) = state.0.lock().unwrap().take() {
+        // Before kill(): once the launcher is gone, /T cannot find the server through it.
+        #[cfg(windows)]
+        taskkill(&["/F", "/T", "/PID", &child.id().to_string()]);
         let _ = child.kill();
         let _ = child.wait();
     }
@@ -195,37 +114,32 @@ fn stop_managed_child(state: &BackendProcess) {
 pub fn spawn_backend(app: AppHandle, state: &BackendProcess) -> Result<String, String> {
     stop_managed_child(state);
     if !free_port(BACKEND_PORT) {
-        let msg = format!("Could not free port {BACKEND_PORT} after 240s - TIME_WAIT not cleared");
+        let msg = format!("port {BACKEND_PORT} is held by another program");
         log_line(&app, &msg);
         return Err(msg);
     }
 
     let backend_path = materialize_backend(&app)?;
-    let workdir = app
-        .path()
-        .executable_dir()
-        .ok()
-        .unwrap_or_else(|| install_dir_from_backend(&backend_path));
-
-    log_line(
-        &app,
-        &format!("spawning {} (cwd {}) on port {BACKEND_PORT}",
-            backend_path.display(), workdir.display()),
-    );
+    // A start folder the user can write to: files with relative names must not land in the install folder.
+    let data_dir = app.path().app_data_dir().map_err(|e| format!("no app data folder: {e}"))?;
+    fs::create_dir_all(&data_dir).map_err(|e| format!("cannot create {}: {e}", data_dir.display()))?;
+    log_line(&app, &format!("spawning {} on port {}", backend_path.display(), BACKEND_PORT));
 
     let mut command = Command::new(&backend_path);
     command
-        .current_dir(&workdir)
+        .current_dir(&data_dir)
         .env(ENV_PORT, BACKEND_PORT.to_string())
         .env(ENV_HOST, "127.0.0.1")
         .env(ENV_TAURI, "1")
+        // A user-wide MCP_TRANSPORT=stdio would start the backend without its web server.
+        .env("MCP_TRANSPORT", "http")
+        .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
 
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         command.creation_flags(CREATE_NO_WINDOW);
     }
 
@@ -238,38 +152,27 @@ pub fn spawn_backend(app: AppHandle, state: &BackendProcess) -> Result<String, S
     state.0.lock().unwrap().replace(child);
 
     if let Some(out) = stdout {
-        let app_handle = app.clone();
-        thread::spawn(move || watch_backend_stream(out, app_handle));
+        let handle = app.clone();
+        thread::spawn(move || watch_backend_stream(out, handle));
     }
     if let Some(err) = stderr {
-        let app_handle = app.clone();
-        thread::spawn(move || watch_backend_stream(err, app_handle));
+        let handle = app.clone();
+        thread::spawn(move || watch_backend_stream(err, handle));
     }
 
-    // Poll the backend TCP port to confirm it is actually listening. This is
-    // the primary readiness signal (stdout text-matching in
-    // watch_backend_stream is a secondary/faster signal but is fragile to
-    // buffering and log-format changes; the TCP poll is authoritative).
+    // Second confirmation besides the log-line match: poll the TCP port until it listens.
     let addr = SocketAddr::from_str(&format!("127.0.0.1:{BACKEND_PORT}")).unwrap();
     let app_health = app.clone();
     thread::spawn(move || {
         for attempt in 0..30 {
             thread::sleep(Duration::from_secs(2));
-            match TcpStream::connect_timeout(&addr, Duration::from_secs(2)) {
-                Ok(_) => {
-                    log_line(&app_health, &format!(
-                        "Backend health check PASSED on port {BACKEND_PORT} (attempt {})", attempt + 1));
-                    let _ = app_health.emit("backend-status", "ready");
-                    return;
-                }
-                Err(e) => {
-                    log_line(&app_health, &format!(
-                        "Backend health check: {e} (attempt {})", attempt + 1));
-                }
+            if TcpStream::connect_timeout(&addr, Duration::from_secs(2)).is_ok() {
+                log_line(&app_health, &format!("health check passed on port {BACKEND_PORT} (attempt {})", attempt + 1));
+                let _ = app_health.emit("backend-status", "ready");
+                return;
             }
         }
-        log_line(&app_health, &format!(
-            "Backend health check FAILED - not listening on port {BACKEND_PORT} after 30 attempts"));
+        log_line(&app_health, &format!("health check FAILED: nothing listening on port {BACKEND_PORT} after 30 attempts"));
         let _ = app_health.emit("backend-status", "error: backend not reachable");
     });
 
@@ -281,9 +184,7 @@ fn watch_backend_stream<R: std::io::Read + Send + 'static>(stream: R, app: AppHa
     let mut ready = false;
     for line in reader.lines().map_while(Result::ok) {
         log_line(&app, &line);
-        if !ready
-            && (line.contains("Uvicorn running") || line.contains("Application startup complete"))
-        {
+        if !ready && (line.contains("Uvicorn running") || line.contains("Application startup complete")) {
             ready = true;
             let _ = app.emit("backend-status", "ready");
         }
