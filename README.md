@@ -11,16 +11,19 @@
   <a href="https://github.com/tailwindlabs/tailwindcss"><img src="https://img.shields.io/badge/Tailwind-4-06b6d4?style=flat-square&logo=tailwindcss&logoColor=white" alt="Tailwind"></a>
 </p>
 
-Demo video pipeline for fleet repos. Records narrated walkthroughs of any webapp by orchestrating Playwright, speech-mcp TTS, and FFmpeg composition — with real background music (songgeneration-mcp), sound effects (sfx-mcp), and crossfade/wipe transitions between pages (vfx-mcp).
+Makes narrated demo videos of webapps. A short script becomes an MP4 with voiceover and captions: demo-vid-mcp records any webapp by orchestrating Playwright, speech-mcp TTS, and FFmpeg composition - with real background music (songgeneration-mcp), sound effects (sfx-mcp), and crossfade/wipe transitions between pages (vfx-mcp).
 
 ## Quick Install
 
-```bash
-uvx mcpb install sandraschi/demo-vid-mcp
-```
+From [Releases](https://github.com/sandraschi/demo-vid-mcp/releases/latest):
 
-Or grab the native Windows installer (Tauri desktop app, no Claude Desktop required) from
-[Releases](https://github.com/sandraschi/demo-vid-mcp/releases/latest).
+- **Desktop app for Windows**: `demo-vid-mcp-<version>-setup.exe`. It can also register the
+  server in your AI apps. The installer is not signed: if Windows SmartScreen appears, choose
+  "More info", then "Run anyway".
+- **Claude Desktop extension**: `demo-vid-mcp-<version>.mcpb`, drag it onto the Claude Desktop window.
+
+Recording needs Node.js, Playwright and FFmpeg; the Dashboard lists what is missing and the
+command that installs it. All ways to install: [INSTALL.md](INSTALL.md).
 
 ## What You Can Do
 
@@ -36,12 +39,12 @@ Or grab the native Windows installer (Tauri desktop app, no Claude Desktop requi
 
 | Tool | Description |
 |------|-------------|
-| `demo_vid_generate(repo, script_yaml?, base_url?, theme="dark", aspect_ratio="16:9", resolution="720p", page_config?, voice="heart", music_enabled=False, music_prompt?)` | Full pipeline: voiceover (speech-mcp, wait-aligned to true speech length) → record page-by-page (Playwright with click ripples) → join pages with real transitions (vfx-mcp) or plain cuts → mix in background music (songgeneration-mcp) and timed sound effects (sfx-mcp, via `action: sfx` script steps) → compose (FFmpeg) → MP4 + WebVTT/SRT subtitles + poster image. Also auto-detects native desktop-capture mode via obs-mcp. |
+| `demo_vid_generate(repo, script_yaml?, base_url?, theme?, aspect_ratio?, resolution?, page_config?, voice?, music_enabled?, music_prompt?)` | Full pipeline: voiceover (speech-mcp, wait-aligned to true speech length) → record page-by-page (Playwright with click ripples) → join pages with real transitions (vfx-mcp) or plain cuts → mix in background music (songgeneration-mcp) and timed sound effects (sfx-mcp, via `action: sfx` script steps) → compose (FFmpeg) → MP4 + WebVTT/SRT subtitles + poster image. Also auto-detects native desktop-capture mode via obs-mcp. Parameters left out keep the script's own value, else dark, 16:9, 720p, voice heart, no music. |
 | `demo_vid_list_pages(repo)` | List a repo's webapp pages with README-sourced purpose and default Skip/Show/Detail level, for building a page-selection checklist |
 | `demo_vid_script_draft(repo, page_config?)` | Generate a narration YAML from the target repo's README and webapp page structure |
 | `demo_vid_script_validate(yaml)` | Validate a narration script's structure, timing, aspect ratio, and resolution |
 | `demo_vid_list(repo?)` | List produced videos with metadata, poster, and subtitle sidecar paths |
-| `demo_vid_refine(name, feedback)` | Automatically parse user feedback and mutate YAML narration timing, voice, and steps |
+| `demo_vid_refine(video_name, feedback)` | Change the saved script and record again: `wait to 4`, `voice to sky`, `say: ...` (last step), `add step: ...`, also combined |
 | `demo_vid_help` | List all tools and usage information |
 | `demo_vid_shutdown` | Gracefully terminate the server and background queue worker |
 
@@ -49,14 +52,15 @@ Or grab the native Windows installer (Tauri desktop app, no Claude Desktop requi
 
 | Page | Purpose |
 |------|---------|
-| **Dashboard** | Backend status, KPI cards, dead port detection with one-click reconnect |
+| **Dashboard** | Backend status, what recording needs and how to install it, KPI cards, one-click reconnect |
 | **Depot** | Categorized gallery with HTML5 player, subtitle toggle, poster previews, rebuild, delete |
 | **Queue** | Persistent background job queue manager with live polling, status badges, and cancel controls |
-| **Generate** | Select target repo by category, per-page Skip/Show/Detail checklist, aspect ratio/resolution, draft YAML, and generate or queue |
-| **Choreography** | Visual script builder — 11 step types (including timed sound effects and native transitions), global options, YAML preview |
+| **Generate** | Select target repo by category or enter any webapp's address, per-page Skip/Show/Detail checklist, aspect ratio/resolution, draft YAML, and generate or queue |
+| **Choreography** | Visual script builder - 8 step types (including timed sound effects), transitions, global options, YAML preview |
 | **Speech** | Voice picker (shared with Generate/Choreography), speech-mcp health, text-to-preview |
 | **Music** | Background-music enable + mood/style prompt, songgeneration-mcp health, generate-and-preview |
-| **Chat** | SOTA chat with personalities, localStorage, example prompts, LLM integration |
+| **Scripts** | The scripts of your videos and repos; open one on the Generate page |
+| **Chat** | Chat with personalities, localStorage, example prompts, LLM integration |
 | **Settings** | LLM provider probe (Ollama/LM Studio), model selection, persistence |
 | **Logs** | Ring-buffer log viewer with level filter and search |
 | **Help** | 6-tab reference: overview, architecture, tools, config, fleet, troubleshooting |
@@ -64,7 +68,7 @@ Or grab the native Windows installer (Tauri desktop app, no Claude Desktop requi
 
 ## Autostart
 
-`demo_vid_generate` automatically starts the target repo's backend and Vite frontend before recording. Zombie-kills stale processes first. No manual setup — the pipeline scans for `start.ps1` and `webapp/` directories.
+`demo_vid_generate` automatically starts the target repo's backend and Vite frontend before recording, unless it already answers. No manual setup - the pipeline scans for `start.ps1` and `webapp/` directories. It stops a hung earlier start of the same repo, never another program that uses the port.
 
 ## Themes
 
@@ -72,8 +76,8 @@ Recording is dark-mode by default (fleet identity). Pass `theme="light"` to reco
 
 ## Fleet Services
 
-Required: speech-mcp (voiceover), Playwright (recording), FFmpeg (composition).
-Optional: songgeneration-mcp (background music — Lyria/ACE-Step/Stable Audio/Studio, tried in order), sfx-mcp (timed sound effects, FreeSound CC0), vfx-mcp (real crossfade/wipe/slide transitions between pages — falls back to a plain cut when unavailable), blender-mcp (3D titles).
+Required: Playwright (recording), FFmpeg (composition).
+Optional: speech-mcp (voiceover; without it the videos are silent, with captions), songgeneration-mcp (background music - Lyria/ACE-Step/Stable Audio/Studio, tried in order), sfx-mcp (timed sound effects, FreeSound CC0), vfx-mcp (real crossfade/wipe/slide transitions between pages - falls back to a plain cut when unavailable), blender-mcp (3D titles).
 
 **Desktop-capture mode** (native apps driven live — see [DEMO_VID_MCP_PLAN.md](DEMO_VID_MCP_PLAN.md)):
 windows-computer-use-mcp (window focus), obs-mcp (recording — window-capture *and* human-in-video),
@@ -81,7 +85,8 @@ plus whichever MCP server the demo actually drives (blender-mcp, resonite-mcp, .
 
 ## Ports
 
-Backend: **11134**, Frontend: **11135**, speech-mcp: **10909**, songgeneration-mcp: **10885**, sfx-mcp: **11120**, vfx-mcp: **11122**.
+From source: Backend: **11134**, Frontend: **11135**. Installed app: **11355**, so both can run at once.
+Other services: speech-mcp: **10909**, songgeneration-mcp: **10885**, sfx-mcp: **11120**, vfx-mcp: **11122**.
 See [WEBAPP_PORTS.md](https://github.com/sandraschi/mcp-central-docs/blob/main/operations/WEBAPP_PORTS.md).
 
 ## Documentation
@@ -97,10 +102,10 @@ See [WEBAPP_PORTS.md](https://github.com/sandraschi/mcp-central-docs/blob/main/o
 
 ## Requirements
 
-- Python 3.13+ with `uv`
+- Python 3.13+ with `uv` (not for the desktop app)
 - FFmpeg (for composition)
-- speech-mcp (for voiceover)
-- Playwright (for recording, auto-installed)
+- Node.js and Playwright with Chromium (for recording)
+- speech-mcp (for voiceover, optional)
 
 ## License
 

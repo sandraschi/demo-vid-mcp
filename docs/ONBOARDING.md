@@ -21,11 +21,12 @@ record arbitrary desktops unattended; every recording is driven by an explicit s
 ## Prerequisites outside this repo
 
 - **FFmpeg** on `PATH` — composes the final MP4/subtitles. Install with
-  `scoop install ffmpeg` or `winget install ffmpeg`. Without it, `demo_vid_generate`
-  fails at the compose step with an actionable error naming the install command.
+  `scoop install ffmpeg` or `winget install Gyan.FFmpeg`. Without it, `demo_vid_generate`
+  stops before recording and names the install command.
 - **Node.js + Playwright Chromium** — the recorder shells out to
-  `scripts/playwright-capture.js` (uses the root `@playwright/test` dependency). Run
-  `npx playwright install chromium` once after `npm install`/`bun install`.
+  `src/demo_vid_mcp/pipeline/playwright-capture.js` (from source it uses the root
+  `@playwright/test` dependency, otherwise `npm install -g playwright`). Run
+  `npx playwright install chromium` once.
 - **speech-mcp** (optional) — provides TTS narration on `http://127.0.0.1:10909` by
   default (`SPEECH_MCP_URL` in `.env`). If it's not running, generation still succeeds
   but videos have no voiceover — this is a graceful degrade, not a hard failure.
@@ -38,7 +39,7 @@ record arbitrary desktops unattended; every recording is driven by an explicit s
 ## First-timer setup steps
 
 1. Install the Python side: `uv sync --group dev`
-2. Install FFmpeg: `scoop install ffmpeg` (or `winget install ffmpeg`)
+2. Install FFmpeg: `scoop install ffmpeg` (or `winget install Gyan.FFmpeg`)
 3. Install the frontend + Playwright browser:
    ```powershell
    bun install
@@ -52,15 +53,15 @@ record arbitrary desktops unattended; every recording is driven by an explicit s
 ## Pitfalls
 
 - **FFmpeg not on PATH but "installed"** — Windows PATH changes need a new shell/process;
-  restart the backend after installing FFmpeg.
+  a winget install is found at once, others after a restart of the backend.
 - **`npx playwright install chromium` skipped** — recording fails with a Chromium-launch
   error; the message tells you the exact command to run.
 - **Desktop-capture scripts assume a specific sibling MCP is already running** — those
   scripts call the target app's own MCP server (e.g. Blender) during recording; if it's
   not running, the `mcp_call` steps fail mid-recording, not at validation time.
 - **Recording a repo whose `start.ps1` binds a port already in use** — the autostart
-  step zombie-kills stale processes on that repo's port first, but a genuinely different
-  service squatting the port will still block the recording.
+  step stops a hung earlier start of that repo, never another program. If a different
+  service has the port, close it or give the right address.
 
 ## Sanity check
 

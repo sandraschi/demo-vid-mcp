@@ -5,7 +5,7 @@
 demo-vid-mcp is a conductor service that orchestrates the fleet to produce repo intro videos. Pipeline stages:
 
 1. **Script** — generate or validate YAML narration script (auto-generated from repo README)
-2. **Auto-start** — start target repo's backend + frontend (Vite), zombie-kill stale processes first
+2. **Auto-start** - a webapp that answers is used as it is, else start target repo's backend + frontend (Vite)
 3. **Voiceover** — speech-mcp TTS per `say:` segment → .wav
 4. **Record** — Playwright headless Chromium, native .webm recording with blank-page detection
 5. **Content gate** — verify page has actual HTML, not blank/error
@@ -14,17 +14,17 @@ demo-vid-mcp is a conductor service that orchestrates the fleet to produce repo 
 
 ## Tools
 
-### demo_vid_generate(repo, script_yaml?, base_url?, theme="dark")
-Full pipeline: auto-starts target repo backend + frontend, stages voiceover + recording in parallel (asyncio), runs content gate on each page, composes final MP4 with title card. Returns path and duration.
+### demo_vid_generate(repo, script_yaml?, base_url?, theme?, aspect_ratio?, resolution?, page_config?, voice?, music_enabled?, music_prompt?)
+Full pipeline: auto-starts target repo backend + frontend, makes the voiceover, records each page for as long as its narration, runs content gate on each page, composes final MP4 with title. Returns path and duration. Parameters left out keep the script's own value.
 `theme="light"` records a bright demo — the capture script forces the target webapp's theme class (handles `.dark` toggling AND persisted localStorage light-mode keys) before navigation; default `"dark"` matches fleet identity. See `chat_skills_prefab_standard.md` §7.1.
 
 ### demo_vid_list(repo?)
 List produced videos in categorized depot. Optional repo filter. Returns metadata: name, repo, duration, script, created_at.
 
 ### demo_vid_refine(video_name, feedback)
-Locates the existing narration.yaml for video_name, parses feedback for wait/timing,
-voice, say/narrate, or append-step adjustments via regex, mutates and saves the script,
-then re-runs demo_vid_generate against the updated script.
+Locates the existing narration.yaml for video_name, applies feedback of the forms `wait to N`, `voice to X`, `say: TEXT` (last step) and
+`add step: TEXT`, saves the script, then re-runs demo_vid_generate against it. Other
+feedback is refused with an explanation.
 
 ### demo_vid_script_draft(repo)
 Reads target repo README + scans webapp pages, generates narration YAML with timed steps using an LLM.
@@ -54,28 +54,29 @@ steps:
     say: "Open source."
 ```
 
-Supported actions: goto, click, wait, say, scroll, end.
+Supported actions: goto, click, type, text_overlay, arrow, hold, say, wait, sfx, mcp_call (desktop capture), end.
 
 ## Configuration
 
 | Var | Default | Description |
 |-----|---------|-------------|
 | HOST | 127.0.0.1 | Backend bind address |
-| PORT | 11134 | Backend port |
+| PORT | 11134 | Backend port from source (installed app: 11355) |
 | DEMO_VID_DATA_DIR | data | Video depot directory |
 | DEMO_VID_LOG_LEVEL | info | Log level |
 | DEMO_VID_REPOS_ROOT | D:/Dev/repos | Fleet repos root |
-| SPEECH_MCP_URL | (optional) | speech-mcp TTS endpoint |
+| SPEECH_MCP_URL | http://127.0.0.1:10909 | speech-mcp TTS endpoint |
+| SONGGENERATION_MCP_URL | http://127.0.0.1:10885 | songgeneration-mcp background music |
 | BLENDER_MCP_URL | (optional) | blender-mcp 3D titles |
 | GIMP_MCP_URL | (optional) | gimp-mcp image ops |
 | DAVINCI_RESOLVE_MCP_URL | (optional) | Resolve composition |
-| STEMS_MCP_URL | (optional) | stems-mcp music |
-| SFX_MCP_URL | (optional) | sfx-mcp sound effects |
-| VFX_MCP_URL | (optional) | vfx-mcp video effects |
+| STEMS_MCP_URL | (optional) | stems-mcp stem separation (not used by the pipeline) |
+| SFX_MCP_URL | http://127.0.0.1:11120/mcp | sfx-mcp sound effects |
+| VFX_MCP_URL | http://127.0.0.1:11122/mcp | vfx-mcp transitions |
 
 ## Ports
 
-11134 (backend), 11135 (frontend). speech-mcp on 10909.
+11134 (backend), 11135 (frontend), 11355 (backend of the installed app). speech-mcp on 10909.
 
 ## Dependencies
 
@@ -91,7 +92,7 @@ Supported actions: goto, click, wait, say, scroll, end.
 | Dashboard | Backend status, KPI cards, pipeline overview |
 | Depot | Categorized gallery with inline player, rebuild, delete, insert buttons |
 | Generate | Cascading category/repo selector with Draft Script + Generate buttons |
-| Choreography | Visual script builder — 11 step types, global options, YAML preview |
+| Choreography | Visual script builder - 8 step types, global options, YAML preview |
 | Chat | SOTA chat with personalities, localStorage history, LLM provider, example prompts |
 | Settings | LLM provider probe (Ollama/LM Studio), model selection, backend health, speech-mcp status |
 | Logs | Ring-buffer log viewer with level filter and search |

@@ -9,12 +9,12 @@ click ripple) → join pages with real transitions (vfx-mcp) or a plain cut → 
 - `repo` (required, str): Target repository name (e.g. `"chitchat"`).
 - `script_yaml` (optional, str): Custom YAML narration script. Defaults to auto-generated from README and webapp routes.
 - `base_url` (optional, str): Target webapp URL (auto-detected from fleet port registry if omitted).
-- `theme` (optional, str): `"dark"` (fleet default) or `"light"` (bright demo).
-- `aspect_ratio` (optional, str): `"16:9"` (desktop landscape) or `"9:16"` (mobile vertical reel).
-- `resolution` (optional, str): `"720p"` or `"1080p"`.
+- `theme` (optional, str): `"dark"` or `"light"` (bright demo). Left out: the script's value, else dark.
+- `aspect_ratio` (optional, str): `"16:9"` (desktop landscape) or `"9:16"` (mobile vertical reel). Left out: the script's value, else 16:9.
+- `resolution` (optional, str): `"720p"` or `"1080p"`. Left out: the script's value, else 720p.
 - `page_config` (optional, dict): `{page name: "skip"|"show"|"detail"}` overrides for the auto-drafted script (ignored if `script_yaml` is given). See `demo_vid_list_pages`.
-- `voice` (optional, str, default `"heart"`): speech-mcp voice - `"heart"`, `"sky"`, or `"adam"`.
-- `music_enabled` (optional, bool, default `False`): generate and mix in ambient background music via songgeneration-mcp, ducked under the voiceover. Requires `SONGGENERATION_MCP_URL` configured.
+- `voice` (optional, str): speech-mcp voice - `"heart"`, `"sky"`, or `"adam"`. Left out: the script's value, else heart.
+- `music_enabled` (optional, bool): generate and mix in ambient background music via songgeneration-mcp, ducked under the voiceover. Left out: the script's `bg_music`, else off. Requires a running songgeneration-mcp.
 - `music_prompt` (optional, str): text prompt describing the background music's mood/style.
 
 Sound effects and page transitions aren't separate params - they're driven by the script's own content:
@@ -46,10 +46,14 @@ Returns `videos` and `repos` lists with `name`, `video_path`, `poster_path`, `vt
 
 ## demo_vid_refine
 
-Automatically parse natural-language feedback and mutate YAML narration parameters (timing, voice, script steps).
+Change the saved script of a video (timing, voice, script steps) and record it again.
 
-- `name` (required, str): Video name or repository identifier.
-- `feedback` (required, str): Plain text critique or refinement instructions (e.g., "slow down step 2 and switch to nova voice").
+- `video_name` (required, str): Video name or repository identifier. It must match exactly.
+- `feedback` (required, str): one or more of these forms; anything else is refused with an explanation:
+  - `wait to 4` - every step waits 4 seconds
+  - `voice to sky` - another voice
+  - `say: TEXT` - new narration for the last step
+  - `add step: TEXT` - a further step with this narration
 
 ## demo_vid_script_draft
 

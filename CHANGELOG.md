@@ -1,6 +1,40 @@
 # Changelog
 
-## Unreleased (2026-10-21, local audio engine)
+## 0.5.0 (2026-12-28)
+
+New:
+
+- The Dashboard shows what recording needs (Node.js, Playwright, Chromium, FFmpeg) and the command
+  that installs what is missing. A recording that cannot work stops at once and says why.
+- Any webapp can be recorded: enter a name and its address on the Generate and Choreography pages.
+- The Scripts page lists the real scripts of your videos and repos and opens them on the Generate
+  page. It showed a fixed list before.
+- The installed app has its own port (11355) and runs beside a checkout. The installer asks before
+  it registers the server in your AI apps, and leaves entries that are not its own alone.
+- Videos, scripts and settings of the installed app and the extension are in
+  `Videos\demo-vid-mcp`. The first start moves those of version 0.3.0 there.
+
+Fixed:
+
+- Page changes, captions and voice stay in step also when pages load slowly or are joined with
+  crossfades. The loading time of each page is cut out.
+- Starting a webapp or the app no longer ends other programs that use the port. The installed app
+  even asked for administrator rights to do so.
+- The `.mcpb` extension could not record: its capture script was missing.
+- A `PORT` line in `.env` turned the MCP server into a web server, so AI apps could not connect.
+- `theme`, `aspect_ratio`, `resolution` and `voice` of a script count unless you give others.
+- `demo_vid_refine` changes only the video with exactly that name, and refuses feedback it does
+  not understand instead of recording the same video again.
+- Titles with quotes, colons or percent signs, narration lines that could not be spoken, and jobs
+  interrupted by a restart.
+- Inserting a video in a README replaces its own section instead of adding another one.
+- The desktop app starts on PCs without the Visual C++ runtime, and its backend ends with it.
+- Choreography offers only steps that are recorded; Settings, Queue, Depot and Chat show real states
+  and errors; the sidebar scrolls in small windows.
+
+Includes the work below that was not released before.
+
+## 2026-10-21, local audio engine (released in 0.5.0)
 
 - `music_enabled` / `music_prompt` are optional overrides now. They defaulted to `False` and
   the default prompt and were applied unconditionally, so a saved script's `bg_music: true`
@@ -12,7 +46,7 @@
   +0.121 s worst drift. The 1.5 s gap at 11 s measured -42.4 dB mean with music, against
   -91 dB (digital silence) in the previous run.
 
-## Unreleased (2026-10-20, voice sync)
+## 2026-10-20, voice sync (released in 0.5.0)
 
 The japanophile tour showed the voice running ahead of the picture. Root cause was structural,
 not a tuning error: page boundaries advance on cumulative `wait` values, while the voiceover was
