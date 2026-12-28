@@ -9,16 +9,14 @@ import subprocess
 from pathlib import Path
 
 from demo_vid_mcp.pipeline import composer
-from demo_vid_mcp.pipeline.recorder import _find_capture_script
+from demo_vid_mcp.pipeline.recorder import CAPTURE_SCRIPT
 
 
 def _playwright_folders() -> list[Path]:
     """Where `require("playwright")` finds the package from the capture script."""
-    folders = []
-    capture = _find_capture_script()
-    if capture:
-        folders += [p / "node_modules" for p in capture.resolve().parents]
-        folders.append(capture.resolve().parents[1] / "webapp" / "node_modules")
+    above = CAPTURE_SCRIPT.resolve().parents
+    folders = [p / "node_modules" for p in above]
+    folders.append(above[3] / "webapp" / "node_modules")  # <checkout>/webapp
     npm = shutil.which("npm")
     if npm:
         try:

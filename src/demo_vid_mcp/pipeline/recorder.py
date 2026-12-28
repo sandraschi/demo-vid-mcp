@@ -8,7 +8,6 @@ import logging
 import os
 import shutil
 import subprocess
-import sys
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -23,31 +22,14 @@ from demo_vid_mcp.pipeline.vfx import (
 logger = logging.getLogger("demo-vid-mcp.recorder")
 
 
-def _find_capture_script() -> Path | None:
-    """Locate playwright-capture.js in dev (repo checkout) or packaged mode.
-
-    `Path(__file__).resolve().parents[3]` only makes sense for a real
-    source-tree layout; inside a PyInstaller-frozen backend.exe, __file__
-    resolves somewhere under a temp extraction dir with no "scripts/"
-    sibling, so that alone always fails once installed. The installer puts
-    the script beside the backend.exe, in the app's resources folder.
-    """
-    candidates = [
-        Path(__file__).resolve().parents[3] / "scripts" / "playwright-capture.js",
-        Path(sys.executable).resolve().parent / "playwright-capture.js",
-        Path(sys.executable).resolve().parent / "resources" / "playwright-capture.js",
-    ]
-    for c in candidates:
-        if c.exists():
-            return c
-    return None
+# Part of the package, so a checkout, the .mcpb bundle and the installed app all have it.
+CAPTURE_SCRIPT = Path(__file__).with_name("playwright-capture.js")
 
 
 def _node_path_env() -> dict[str, str]:
     """Extra NODE_PATH entries so `require("playwright")` resolves even when
-    playwright-capture.js runs from resources/ (no local node_modules
-    ancestor to walk up to - the packaged app's install dir isn't nested
-    under the dev repo). Covers a global `npm install -g playwright` if one
+    playwright-capture.js has no node_modules folder above it (installed app,
+    .mcpb bundle). Covers a global `npm install -g playwright` if one
     exists; does not bundle Playwright/Chromium into the installer itself
     (~300MB+) - that remains a separate, deliberate packaging decision.
     """
@@ -110,18 +92,6 @@ async def record(script: dict, output_dir: str, theme: str = "dark") -> dict:
     if not steps:
         return {"success": True, "video_path": None, "message": "No steps - nothing to record"}
 
-    capture_js = _find_capture_script()
-    if capture_js is None:
-        return {
-            "success": False,
-            "error": "Capture script (playwright-capture.js) not found",
-            "suggestions": [
-                "Dev checkout: confirm scripts/playwright-capture.js exists at the repo root",
-                "Packaged app: confirm the installed resources/ directory contains "
-                "playwright-capture.js (reinstall if missing)",
-            ],
-        }
-
     node = shutil.which("node")
     if node is None:
         return {
@@ -155,7 +125,7 @@ async def record(script: dict, output_dir: str, theme: str = "dark") -> dict:
     env = await asyncio.to_thread(_node_path_env)
     proc = await asyncio.create_subprocess_exec(
         node,
-        str(capture_js),
+        str(CAPTURE_SCRIPT),
         str(steps_file),
         output_base,
         theme,

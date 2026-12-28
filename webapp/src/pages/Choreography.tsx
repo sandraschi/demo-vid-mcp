@@ -17,7 +17,7 @@ import { useCallback, useEffect, useState } from "react";
 import { type GenerateResult, OtherTarget, ResultBox } from "../components/GenerateParts";
 import { OFFLINE_HINT, apiUrl } from "../lib/api";
 
-// Only steps that the recorder carries out (scripts/playwright-capture.js, pipeline/sfx.py).
+// Only steps that the recorder carries out (pipeline/playwright-capture.js, pipeline/sfx.py).
 type StepType = "goto" | "click" | "type" | "wait" | "say" | "sfx" | "text_overlay" | "end";
 
 interface ScriptStep {

@@ -272,6 +272,7 @@ export default function Depot() {
                     <video
                       controls
                       autoPlay
+                      crossOrigin="anonymous"
                       className="absolute inset-0 w-full h-full"
                       src={apiUrl(v.video_path)}
                       poster={v.poster_path ? apiUrl(v.poster_path) : undefined}

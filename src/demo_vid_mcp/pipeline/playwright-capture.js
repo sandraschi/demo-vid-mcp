@@ -1,6 +1,6 @@
 /**
  * Playwright capture script for demo-vid-mcp.
- * Usage: node scripts/playwright-capture.js <steps.json> <output-base> [theme] [aspect] [res]
+ * Usage: node playwright-capture.js <steps.json> <output-base> [theme] [aspect] [res]
  *
  * Accepts a JSON array of steps, records browser interactions as .webm.
  * theme: "dark" (default) | "light" — forces the fleet theme class on the
