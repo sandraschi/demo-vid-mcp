@@ -25,6 +25,9 @@ Found and fixed before or during the build:
 | Installer test 1: an unchanged 0.3.0 `.env` counted as the user's settings after an update, because the update replaces the `.env.example` it was compared with | Recognised by its hash |
 | Installer test 2: no sidebar links found, the entries were buttons | They are links now, also for screen readers |
 
+Installer test 3 in Windows Sandbox passed: update from 0.3.0, start, close, crash start, all 12 pages,
+uninstall.
+
 Checked with real recordings (two pages, voice from speech-mcp) through the frozen exe over HTTP and
 through the unpacked bundle over stdio.
 
