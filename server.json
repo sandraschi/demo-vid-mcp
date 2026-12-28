@@ -1,20 +1,20 @@
 {
-    "$schema":  "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
-    "name":  "io.github.sandraschi/demo-vid-mcp",
-    "description":  "Fleet intro video pipeline — record, narrate, compose, refine.",
-    "version":  "0.3.0",
-    "repository":  {
-                       "url":  "https://github.com/sandraschi/demo-vid-mcp",
-                       "source":  "github"
-                   },
-    "packages":  [
-                     {
-                         "registryType":  "mcpb",
-                         "identifier":  "https://github.com/sandraschi/demo-vid-mcp/releases/download/v0.3.0/demo-vid-mcp-v0.3.0.mcpb",
-                         "fileSha256":  "84021bccd98447f051002b3459b0bf9f6cf3a23c3e5e2c0a8d5b9a46f4828343",
-                         "transport":  {
-                                           "type":  "stdio"
-                                       }
-                     }
-                 ]
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.sandraschi/demo-vid-mcp",
+  "description": "Narrated demo videos of webapps: a script becomes an MP4 with voiceover and captions",
+  "version": "0.5.0",
+  "repository": {
+    "url": "https://github.com/sandraschi/demo-vid-mcp",
+    "source": "github"
+  },
+  "packages": [
+    {
+      "registryType": "mcpb",
+      "identifier": "https://github.com/sandraschi/demo-vid-mcp/releases/download/v0.5.0/demo-vid-mcp-0.5.0.mcpb",
+      "fileSha256": "92d1d94e124e09b48b3b9cb9fc86f7b0b4606f03d461e69c92d318ef99f234c0",
+      "transport": {
+        "type": "stdio"
+      }
+    }
+  ]
 }
