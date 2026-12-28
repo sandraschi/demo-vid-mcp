@@ -1,5 +1,6 @@
 """Settings: .env loading, the data folder, and the addresses of the helper servers."""
 
+import hashlib
 import logging
 import os
 import re
@@ -11,6 +12,10 @@ from pathlib import Path
 from dotenv import load_dotenv
 
 logger = logging.getLogger("demo-vid-mcp.config")
+
+# The .env that the 0.3.0 installer put in resources: a copy of its .env.example, not settings
+# of the user. The update replaces .env.example, so the two can no longer be compared.
+_SHIPPED_ENV_SHA256 = "0d232af4b8a13e5a83f79f50c80c8c32b82585ac8bf9d30567171c783a57affd"
 
 
 def _checkout_root() -> Path | None:
@@ -63,7 +68,9 @@ def adopt_old_install(install_dir: Path, home: Path) -> list[str]:
             shutil.move(str(old_data), str(new_data))
             moved.append("data")
         if old_env.is_file() and not (home / ".env").exists():
-            if not example.is_file() or old_env.read_bytes() != example.read_bytes():
+            content = old_env.read_bytes()
+            shipped = hashlib.sha256(content).hexdigest() == _SHIPPED_ENV_SHA256
+            if not shipped and not (example.is_file() and content == example.read_bytes()):
                 home.mkdir(parents=True, exist_ok=True)
                 shutil.move(str(old_env), str(home / ".env"))
                 moved.append(".env")

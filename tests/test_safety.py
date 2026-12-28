@@ -2,6 +2,7 @@
 
 import ast
 import asyncio
+import hashlib
 import json
 import os
 import socket
@@ -376,6 +377,19 @@ def test_old_install_is_moved_once(tmp_path):
     assert config_module.adopt_old_install(install, home) == [".env"]
     assert (install / "data" / "b.mp4").exists()  # never merged, never deleted
     assert (home / ".env").read_text() == "X=2"
+
+
+def test_settings_file_of_the_old_installer_is_not_adopted(tmp_path, monkeypatch):
+    """The update has replaced .env.example, so only the hash tells it from the user's file."""
+    install, home = tmp_path / "app", tmp_path / "home"
+    (install / "resources").mkdir(parents=True)
+    (install / "resources" / ".env.example").write_text("NEW=1")
+    old_env = install / "resources" / ".env"
+    old_env.write_text("PORT=11134")
+    digest = hashlib.sha256(old_env.read_bytes()).hexdigest()
+    monkeypatch.setattr(config_module, "_SHIPPED_ENV_SHA256", digest)
+    assert config_module.adopt_old_install(install, home) == []
+    assert not (home / ".env").exists()
 
 
 def test_empty_setting_switches_a_service_off(monkeypatch):

@@ -12,7 +12,8 @@ New:
 - The installed app has its own port (11355) and runs beside a checkout. The installer asks before
   it registers the server in your AI apps, and leaves entries that are not its own alone.
 - Videos, scripts and settings of the installed app and the extension are in
-  `Videos\demo-vid-mcp`. The first start moves those of version 0.3.0 there.
+  `Videos\demo-vid-mcp`. The first start moves those of version 0.3.0 there. The settings file
+  that the 0.3.0 installer shipped is left out unless you changed it.
 
 Fixed:
 

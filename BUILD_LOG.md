@@ -21,6 +21,9 @@ Found and fixed before or during the build:
 | Recording from an AI app never ended: `npm`, Node.js and FFmpeg inherited stdin and blocked on the MCP connection. The web page worked, so it did not show there | `stdin=DEVNULL` everywhere, with a test that looks at every call |
 | Videos and `.env` were in the program folder | `Videos\demo-vid-mcp`; the first start moves the old ones |
 
+| Installer test 1: no `/api/v1/request-log`, so the test could not prove that the pages reach this backend | `request_log.py` as in docker-mcp |
+| Installer test 1: an unchanged 0.3.0 `.env` counted as the user's settings after an update, because the update replaces the `.env.example` it was compared with | Recognised by its hash |
+
 Checked with real recordings (two pages, voice from speech-mcp) through the frozen exe over HTTP and
 through the unpacked bundle over stdio.
 

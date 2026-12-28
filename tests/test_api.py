@@ -106,3 +106,15 @@ def test_music_preview_not_configured(monkeypatch):
     r = client.post("/api/music/preview", json={"prompt": "test"})
     assert r.status_code == 502
     assert r.json()["success"] is False
+
+
+def test_request_log_counts_requests_but_not_itself():
+    from demo_vid_mcp.app import request_log
+
+    before = request_log.count
+    client.get("/api/health", headers={"Origin": "http://tauri.localhost"})
+    data = client.get("/api/v1/request-log").json()
+    assert data["count"] == before + 1
+    assert data["requests"][-1]["path"] == "/api/health"
+    assert data["requests"][-1]["origin"] == "http://tauri.localhost"
+    assert data["requests"][-1]["status"] == 200

@@ -19,6 +19,7 @@ from fastapi.staticfiles import StaticFiles
 
 from . import __version__
 from .config import bad_repo_name, config, is_repo_name
+from .request_log import LOG_PATH, RequestLog, RequestLogMiddleware
 from .server import mcp
 
 # Ring-buffer log handler - stores last 500 log records in memory
@@ -91,6 +92,9 @@ app.add_middleware(
     allow_headers=["*"],
     allow_credentials=True,
 )
+request_log = RequestLog()
+app.add_middleware(RequestLogMiddleware, log=request_log)
+app.add_api_route(LOG_PATH, request_log.snapshot, methods=["GET"])
 app.mount("/mcp", _mcp_http)
 
 videos_dir = Path(config.data_dir) / "videos"
