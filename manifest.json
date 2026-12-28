@@ -6,7 +6,7 @@
   "author": { "name": "Sandra Schipal" },
   "server": {
     "type": "python",
-    "entry_point": "src/demo_vid_mcp/server.py",
+    "entry_point": "run_server.py",
     "mcp_config": {
       "command": "uv",
       "args": ["run", "--directory", "${__dirname}", "python", "-m", "demo_vid_mcp", "--stdio"],

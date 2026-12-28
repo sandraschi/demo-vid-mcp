@@ -9,8 +9,9 @@ the dual-transport switch (stdio vs HTTP via MCP_PORT/PORT env vars).
 """
 
 import sys
+from pathlib import Path
 
-sys.path.insert(0, "src")
+sys.path.insert(0, str(Path(__file__).resolve().parent / "src"))
 
 from demo_vid_mcp.__main__ import main  # noqa: E402
 

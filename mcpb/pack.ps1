@@ -245,7 +245,7 @@ try {
         -ArgumentList @($launchEntry) `
         -WorkingDirectory $LaunchDir -PassThru -WindowStyle Hidden `
         -RedirectStandardOutput $outLog -RedirectStandardError $errLog
-    Start-Sleep -Seconds 4
+    Start-Sleep -Seconds 12  # 4 s was too short: an import error came later and the check passed
     if ($proc.HasExited) {
         $errText = Get-Content $errLog -Raw -ErrorAction SilentlyContinue
         throw "Packaged entry point exited immediately (exit code $($proc.ExitCode)) - the bundle does not run standalone.`n$errText"
@@ -260,7 +260,7 @@ try {
     if ($errText -match 'Traceback \(most recent call last\)') {
         throw "Packaged entry point logged a traceback despite staying alive - startup likely failed in a background thread.`n$errText"
     }
-    Write-Host "  OK: packaged entry point stayed alive 4s from a clean unpacked copy (pid $($proc.Id))"
+    Write-Host "  OK: packaged entry point stayed alive 12s from a clean unpacked copy (pid $($proc.Id))"
     Write-Host "  Note: this proves the bundle starts without crashing, not that it actually serves - a stdio-transport server idling on stdin looks identical to one working correctly." -ForegroundColor DarkGray
 } finally {
     if ($proc -and -not $proc.HasExited) { Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue }
