@@ -44,14 +44,19 @@ class JobQueue:
         self,
         repo: str,
         script_yaml: str | None = None,
-        aspect_ratio: str = "16:9",
-        resolution: str = "720p",
+        aspect_ratio: str | None = None,
+        resolution: str | None = None,
         page_config: dict[str, str] | None = None,
-        voice: str = "heart",
-        music_enabled: bool = False,
+        voice: str | None = None,
+        music_enabled: bool | None = None,
         music_prompt: str | None = None,
+        theme: str | None = None,
+        base_url: str | None = None,
     ) -> dict[str, Any]:
-        """Add a video generation job to the persistent queue."""
+        """Add a video generation job to the persistent queue.
+
+        None means: use the script's own value, as in demo_vid_generate.
+        """
         job_id = f"job-{uuid.uuid4().hex[:8]}"
         job = {
             "id": job_id,
@@ -63,6 +68,8 @@ class JobQueue:
             "voice": voice,
             "music_enabled": music_enabled,
             "music_prompt": music_prompt,
+            "theme": theme,
+            "base_url": base_url,
             "status": "pending",
             "created_at": int(time.time()),
             "started_at": None,
@@ -102,14 +109,20 @@ class JobQueue:
         """Start the background worker if not already running."""
         if self._worker_task is None or self._worker_task.done():
             # Re-enqueue any jobs that were pending on restart
+            queued = set(self._work_queue._queue)  # type: ignore[attr-defined]
             for j in self._jobs.values():
-                if j.get("status") == "pending":
+                if j.get("status") == "pending" and j["id"] not in queued:
                     self._work_queue.put_nowait(j["id"])
+                elif j.get("status") == "running":
+                    # No worker is running yet, so this one ended with the last process.
+                    j["status"] = "failed"
+                    j["error"] = "Interrupted: the server stopped while this job was running"
+                    j["completed_at"] = int(time.time())
+            self._save()
             self._worker_task = asyncio.create_task(self._process_queue())
 
     async def _process_queue(self) -> None:
         """Sequential FIFO worker processing jobs."""
-        from demo_vid_mcp.pipeline.music import DEFAULT_MUSIC_PROMPT
         from demo_vid_mcp.tools.generate import demo_vid_generate
 
         while True:
@@ -129,12 +142,14 @@ class JobQueue:
                     result = await demo_vid_generate(
                         repo=job["repo"],
                         script_yaml=job.get("script_yaml"),
-                        aspect_ratio=job.get("aspect_ratio", "16:9"),
-                        resolution=job.get("resolution", "720p"),
+                        aspect_ratio=job.get("aspect_ratio"),
+                        resolution=job.get("resolution"),
                         page_config=job.get("page_config"),
-                        voice=job.get("voice", "heart"),
-                        music_enabled=job.get("music_enabled", False),
-                        music_prompt=job.get("music_prompt") or DEFAULT_MUSIC_PROMPT,
+                        voice=job.get("voice"),
+                        music_enabled=job.get("music_enabled"),
+                        music_prompt=job.get("music_prompt"),
+                        theme=job.get("theme"),
+                        base_url=job.get("base_url"),
                     )
                     job["result"] = result
                     if result.get("success"):

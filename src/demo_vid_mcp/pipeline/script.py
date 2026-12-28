@@ -12,7 +12,7 @@ def _read_repo_readme(repo: str) -> str | None:
     """Try to read the target repo's README for context-aware script generation."""
     readme_path = config.repos_root / repo / "README.md"
     if readme_path.exists():
-        return readme_path.read_text(encoding="utf-8")
+        return readme_path.read_text(encoding="utf-8", errors="replace")
     return None
 
 
@@ -352,9 +352,22 @@ def validate_script(raw: str) -> dict:
             "error": f"Invalid resolution '{resolution}'. Supported: '720p', '1080p'",
         }
 
+    if not script["steps"]:
+        return {"success": False, "error": "The 'steps' list is empty"}
+
     for i, step in enumerate(script["steps"]):
-        if "action" not in step:
+        if not isinstance(step, dict) or "action" not in step:
             return {"success": False, "error": f"Step {i}: missing 'action'"}
+        wait = step.get("wait")
+        if wait is not None and (
+            isinstance(wait, bool) or not isinstance(wait, int | float) or not 0 <= wait <= 600
+        ):
+            return {"success": False, "error": f"Step {i}: 'wait' must be 0 to 600 seconds"}
+        for key in ("say", "text", "url", "target"):
+            if step.get(key) is not None and not isinstance(step[key], str):
+                return {"success": False, "error": f"Step {i}: '{key}' must be text (use quotes)"}
+        if step["action"] == "goto" and not step.get("url"):
+            return {"success": False, "error": f"Step {i} (goto): missing 'url'"}
         if step.get("action") == "arrow":
             err = _validate_arrow_step(i, step)
             if err:

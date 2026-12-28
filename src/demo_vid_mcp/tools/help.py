@@ -10,27 +10,12 @@ async def demo_vid_help() -> dict:
     ## Return Format
     {"success": bool, "tools": [{"name": str, "description": str}], "message": str}
     """
+    tools = sorted(await mcp.list_tools(), key=lambda t: t.name)
     return {
         "success": True,
         "tools": [
-            {
-                "name": "demo_vid_generate",
-                "description": "Full pipeline: validate script, record, voiceover, compose → .mp4",
-            },
-            {"name": "demo_vid_list", "description": "List produced videos with metadata"},
-            {
-                "name": "demo_vid_refine",
-                "description": "Re-generate a video with timing/narration adjustments",
-            },
-            {
-                "name": "demo_vid_script_draft",
-                "description": "Draft a default narration YAML script for a repo",
-            },
-            {
-                "name": "demo_vid_script_validate",
-                "description": "Validate a narration script's structure and timing",
-            },
-            {"name": "demo_vid_help", "description": "List all tools and usage"},
+            {"name": t.name, "description": (t.description or "").strip().split("\n")[0]}
+            for t in tools
         ],
-        "message": "6 tools available. Use demo_vid_generate to produce a video.",
+        "message": f"{len(tools)} tools available. Use demo_vid_generate to produce a video.",
     }

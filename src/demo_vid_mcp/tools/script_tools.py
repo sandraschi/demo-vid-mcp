@@ -6,6 +6,7 @@ from typing import Annotated
 
 from pydantic import Field
 
+from demo_vid_mcp.config import bad_repo_name, is_repo_name
 from demo_vid_mcp.pipeline.script import default_script, list_pages_with_defaults, validate_script
 from demo_vid_mcp.server import mcp
 
@@ -32,6 +33,8 @@ async def demo_vid_script_draft(
     await demo_vid_script_draft(repo="chitchat")
     await demo_vid_script_draft(repo="arxiv-mcp", page_config={"search": "detail", "logs": "skip"})
     """
+    if not is_repo_name(repo):
+        return bad_repo_name(repo)
     script = default_script(repo, page_config)
     return {
         "success": True,
@@ -57,6 +60,8 @@ async def demo_vid_list_pages(
     ## Examples
     await demo_vid_list_pages(repo="arxiv-mcp")
     """
+    if not is_repo_name(repo):
+        return bad_repo_name(repo)
     pages = list_pages_with_defaults(repo)
     return {
         "success": True,

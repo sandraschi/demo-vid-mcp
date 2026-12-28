@@ -7,7 +7,7 @@ from typing import Annotated
 
 from pydantic import Field
 
-from demo_vid_mcp.config import config
+from demo_vid_mcp.config import bad_repo_name, config, is_repo_name
 from demo_vid_mcp.server import mcp
 
 
@@ -32,6 +32,8 @@ async def demo_vid_list(
         return {"success": True, "videos": [], "count": 0, "message": "No videos produced yet"}
 
     if repo:
+        if not is_repo_name(repo):
+            return bad_repo_name(repo)
         search_dir = base / repo
         if not search_dir.exists():
             return {"success": True, "videos": [], "count": 0, "message": f"No videos for {repo}"}

@@ -1,39 +1,114 @@
+"""Settings: .env loading, the data folder, and the addresses of the helper servers."""
+
+import logging
 import os
+import re
+import shutil
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 
 from dotenv import load_dotenv
 
+logger = logging.getLogger("demo-vid-mcp.config")
+
+
+def _checkout_root() -> Path | None:
+    """The repo folder when running from a git checkout, else None (installed app, .mcpb)."""
+    if getattr(sys, "frozen", False):
+        return None
+    root = Path(__file__).resolve().parents[2]
+    return root if (root / ".git").exists() else None
+
+
+def _home_dir() -> Path:
+    """Folder for .env, videos and the queue.
+
+    A checkout keeps them in the repo. The installed app and the .mcpb bundle use the
+    user's Videos folder: their own folders are replaced on every update, and what an
+    AI app writes to %LOCALAPPDATA% can be invisible to the desktop app.
+    """
+    return _checkout_root() or Path.home() / "Videos" / "demo-vid-mcp"
+
 
 def _load_env_file(candidates: list[Path] | None = None) -> None:
-    """Load .env into the process environment before Config's field defaults
-    are evaluated (dataclass default expressions run once, at class-body
-    execution time - i.e. now, at import - so this must run before `class
-    Config` below, not just before `config = Config()`).
+    """Load the first existing .env into the process environment.
 
-    python-dotenv's own find_dotenv() walks up from the current working
-    directory, which happens to work in dev (uv run's cwd is the repo root)
-    but not in the packaged app: Tauri sets the backend's cwd to the install
-    directory (see backend.rs spawn_backend), which has no .env unless one
-    was placed there - same "packaged app has a different cwd than a dev
-    checkout" problem as _find_ffmpeg()/_find_capture_script() elsewhere in
-    this codebase. Previously nothing loaded .env at all in either mode, so
-    SPEECH_MCP_URL and friends were silently never read even when a correctly
-    filled-in .env existed right next to the code.
+    Runs before the Config class body: its defaults read the environment once, at import.
+    Variables that are already set win over the file.
     """
     if candidates is None:
-        candidates = [
-            Path(__file__).resolve().parents[2] / ".env",  # dev repo root
-            Path.cwd() / ".env",  # packaged install dir (Tauri's cwd)
-            Path.cwd() / "resources" / ".env",  # packaged resources dir
-        ]
+        candidates = [_home_dir() / ".env"]
     for c in candidates:
         if c.exists():
             load_dotenv(c)
             return
 
 
+def adopt_old_install(install_dir: Path, home: Path) -> list[str]:
+    """Move videos and settings of version 0.3 out of the install folder.
+
+    0.3 kept them beside the program. Existing files in `home` are never overwritten:
+    a folder that is already there keeps its content and the old one stays where it is.
+    """
+    moved = []
+    old_data, new_data = install_dir / "data", home / "data"
+    old_env, example = (
+        install_dir / "resources" / ".env",
+        install_dir / "resources" / ".env.example",
+    )
+    try:
+        if old_data.is_dir() and not new_data.exists():
+            home.mkdir(parents=True, exist_ok=True)
+            shutil.move(str(old_data), str(new_data))
+            moved.append("data")
+        if old_env.is_file() and not (home / ".env").exists():
+            if not example.is_file() or old_env.read_bytes() != example.read_bytes():
+                home.mkdir(parents=True, exist_ok=True)
+                shutil.move(str(old_env), str(home / ".env"))
+                moved.append(".env")
+    except OSError as e:
+        logger.warning("Could not move the files of an older version from %s: %s", install_dir, e)
+    return moved
+
+
+if getattr(sys, "frozen", False):  # <install dir>/resources/demo-vid-mcp-backend.exe
+    adopt_old_install(Path(sys.executable).resolve().parent.parent, _home_dir())
 _load_env_file()
+
+
+def _data_dir() -> str:
+    """DEMO_VID_DATA_DIR; a relative path starts at the home folder, not at the current one."""
+    return str(_home_dir() / os.getenv("DEMO_VID_DATA_DIR", "data"))
+
+
+def _service(name: str, default: str) -> str | None:
+    """Address of an optional helper server. An empty value in .env switches it off."""
+    return os.getenv(name, default).rstrip("/") or None
+
+
+_REPO_NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]*")
+
+
+def is_repo_name(name: object) -> bool:
+    """True for a plain folder name. Repo names become paths, so no separators and no '..'."""
+    return (
+        isinstance(name, str)
+        and bool(_REPO_NAME.fullmatch(name))
+        and ".." not in name
+        and not name.endswith(".")
+    )
+
+
+def bad_repo_name(name: object) -> dict:
+    """The answer to a name that is_repo_name() refuses."""
+    return {
+        "success": False,
+        "error": f"'{name}' is not a valid repo name",
+        "suggestions": [
+            "Use the folder name only, e.g. 'chitchat': letters, digits, '-', '_', '.'"
+        ],
+    }
 
 
 @dataclass
@@ -41,7 +116,7 @@ class Config:
     host: str = os.getenv("HOST", "127.0.0.1")
     backend_port: int = int(os.getenv("PORT", "11134"))
     log_level: str = os.getenv("DEMO_VID_LOG_LEVEL", "info")
-    data_dir: str = os.getenv("DEMO_VID_DATA_DIR", "data")
+    data_dir: str = _data_dir()
     repos_root: Path = Path(os.getenv("DEMO_VID_REPOS_ROOT", "D:/Dev/repos"))
 
     # All *_mcp_url fields below must be the target server's FULL MCP endpoint
@@ -52,14 +127,16 @@ class Config:
     # MCP endpoint" rule above - both are called over their plain REST APIs
     # (httpx directly), not fastmcp.Client, so these are just the REST base
     # (e.g. "http://127.0.0.1:10909", no /mcp suffix).
-    speech_mcp_url: str | None = os.getenv("SPEECH_MCP_URL")
-    songgeneration_mcp_url: str | None = os.getenv("SONGGENERATION_MCP_URL")
+    speech_mcp_url: str | None = _service("SPEECH_MCP_URL", "http://127.0.0.1:10909")
+    songgeneration_mcp_url: str | None = _service(
+        "SONGGENERATION_MCP_URL", "http://127.0.0.1:10885"
+    )
+    sfx_mcp_url: str | None = _service("SFX_MCP_URL", "http://127.0.0.1:11120/mcp")
+    vfx_mcp_url: str | None = _service("VFX_MCP_URL", "http://127.0.0.1:11122/mcp")
     blender_mcp_url: str | None = os.getenv("BLENDER_MCP_URL")
     gimp_mcp_url: str | None = os.getenv("GIMP_MCP_URL")
     resolve_mcp_url: str | None = os.getenv("DAVINCI_RESOLVE_MCP_URL")
     stems_mcp_url: str | None = os.getenv("STEMS_MCP_URL")
-    sfx_mcp_url: str | None = os.getenv("SFX_MCP_URL")
-    vfx_mcp_url: str | None = os.getenv("VFX_MCP_URL")
     resonite_mcp_url: str | None = os.getenv("RESONITE_MCP_URL")
 
     # Desktop-capture mode (native app driven live by its MCP server, e.g. Blender/Resonite)

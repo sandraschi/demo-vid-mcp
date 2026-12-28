@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
+import re
+import shutil
 import subprocess
 from pathlib import Path
 from typing import Annotated
@@ -13,10 +16,11 @@ import httpx
 from fastmcp import Context
 from pydantic import Field
 
-from demo_vid_mcp.config import config
+from demo_vid_mcp.config import bad_repo_name, config, is_repo_name
 from demo_vid_mcp.pipeline.composer import compose
 from demo_vid_mcp.pipeline.desktop_capture import record_desktop
 from demo_vid_mcp.pipeline.music import DEFAULT_MUSIC_PROMPT, generate_background_music
+from demo_vid_mcp.pipeline.prerequisites import missing_for_recording
 from demo_vid_mcp.pipeline.recorder import record
 from demo_vid_mcp.pipeline.script import default_script, validate_script
 from demo_vid_mcp.pipeline.sfx import resolve_all_sfx
@@ -35,11 +39,8 @@ def _load_frontend_ports() -> dict[str, int]:
     """Read frontend ports from WEBAPP_PORTS.md."""
     ports_path = config.repos_root / "mcp-central-docs" / "operations" / "WEBAPP_PORTS.md"
     if not ports_path.exists():
-        logger.warning("WEBAPP_PORTS.md not found at %s", ports_path)
-        return {"chitchat": 10975}
+        return {}
     result = {}
-    import re
-
     for line in ports_path.read_text(encoding="utf-8").splitlines():
         m = re.match(
             r"\|\s*(\d+)\s*\|\s*([\w-]+(?:-mcp|_mcp)?)\s*\|\s*(.*\b(Frontend|frontend|dashboard frontend)\b.*)",
@@ -49,49 +50,74 @@ def _load_frontend_ports() -> dict[str, int]:
             repo, port = m.group(2), int(m.group(1))
             if repo not in result:
                 result[repo] = port
-    return result or {"chitchat": 10975}
+    return result
 
 
-_FRONTEND_PORTS = _load_frontend_ports()
+def _frontend_port(repo: str) -> int | None:
+    """The repo's webapp port: from its own start config, else from the port registry."""
+    start_config = config.repos_root / repo / "fleet-start.config.ps1"
+    if start_config.is_file():
+        m = re.search(
+            r"^\s*FrontendPort\s*=\s*(\d+)",
+            start_config.read_text(encoding="utf-8", errors="replace"),
+            re.MULTILINE,
+        )
+        if m and int(m.group(1)):
+            return int(m.group(1))
+    return _load_frontend_ports().get(repo)
+
+
+async def _is_reachable(url: str, timeout: float = 3) -> bool:
+    try:
+        async with httpx.AsyncClient(timeout=timeout, follow_redirects=True) as client:
+            return (await client.get(url)).status_code < 400
+    except (httpx.HTTPError, httpx.InvalidURL):
+        return False
+
+
+def _stop_hung_webapp(repo_dir: Path, port: int) -> None:
+    """Stop a hung earlier start of this repo's webapp.
+
+    Only a process that was started from the repo's own folder: anything else on the port is
+    somebody else's program. Folder and port travel as environment variables, not as script text.
+    """
+    script = (
+        "Get-NetTCPConnection -State Listen -LocalPort $env:DV_PORT -ErrorAction SilentlyContinue | "
+        "Select-Object -ExpandProperty OwningProcess -Unique | ForEach-Object { "
+        '$p = Get-CimInstance Win32_Process -Filter "ProcessId=$_"; '
+        "if ($p.CommandLine -and $p.CommandLine.Replace('/', '\\').ToLower().Contains($env:DV_DIR)) "
+        "{ Stop-Process -Id $_ -Force -ErrorAction SilentlyContinue } }"
+    )
+    try:
+        subprocess.run(
+            ["powershell.exe", "-NoProfile", "-Command", script],
+            capture_output=True,
+            timeout=20,
+            env={
+                **os.environ,
+                "DV_PORT": str(port),
+                "DV_DIR": f"{str(repo_dir.resolve()).lower()}{os.sep}",
+            },
+        )
+    except (OSError, subprocess.TimeoutExpired) as e:
+        logger.warning("Could not check port %d: %s", port, e)
 
 
 async def _ensure_target_running(repo: str, base_url: str) -> bool:
-    """Start the target repo's backend AND frontend, wait for both to respond."""
-    parsed = urlparse(base_url)
-    frontend_port = parsed.port or 10975
+    """True when the target answers. Starts the repo's backend and frontend if it does not."""
+    if await _is_reachable(base_url):
+        return True
 
+    parsed = urlparse(base_url)
+    frontend_port = parsed.port
     repo_dir = config.repos_root / repo
-    if not repo_dir.exists():
+    if parsed.hostname not in ("127.0.0.1", "localhost") or not frontend_port:
+        return False  # not a program this server can start
+    if not repo_dir.is_dir():
         logger.warning("Repo dir not found: %s", repo_dir)
         return False
 
-    # Kill zombies on the target frontend port (stale processes from previous runs)
-    import subprocess as _sp
-
-    try:
-        await asyncio.to_thread(
-            _sp.run,
-            [
-                "powershell.exe",
-                "-NoProfile",
-                f"Get-NetTCPConnection -LocalPort {frontend_port} -ErrorAction SilentlyContinue | "
-                f"ForEach-Object {{ Stop-Process -Id $_.OwningProcess -Force -ErrorAction SilentlyContinue }}",
-            ],
-            capture_output=True,
-            timeout=5,
-        )
-    except Exception:
-        pass
-
-    # Check if already running (zombie kill may have freed the port)
-    try:
-        async with httpx.AsyncClient(timeout=3) as client:
-            r = await client.get(base_url)
-        if r.status_code < 400:
-            return True
-    except (httpx.ConnectError, httpx.RequestError):
-        pass
-
+    await asyncio.to_thread(_stop_hung_webapp, repo_dir, frontend_port)
     # 1. Start backend
     start_ps1 = repo_dir / "start.ps1"
     if start_ps1.exists():
@@ -105,16 +131,21 @@ async def _ensure_target_running(repo: str, base_url: str) -> bool:
             str(start_ps1),
             "-Headless",
             "-BackendOnly",
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,  # not PIPE: nobody reads it, and a full pipe stops the target
+            stderr=subprocess.DEVNULL,
         )
-    else:
+    elif uv := shutil.which("uv"):
         logger.info("Starting %s backend directly...", repo)
         _proc = await asyncio.create_subprocess_exec(  # noqa: F841
-            "powershell.exe",
-            "-NoProfile",
-            "-Command",
-            f"cd {repo_dir}; uv run python -m {repo.replace('-', '_')} --serve",
+            uv,
+            "run",
+            "python",
+            "-m",
+            repo.replace("-", "_"),
+            "--serve",
+            cwd=repo_dir,
+            stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
         )
@@ -124,46 +155,50 @@ async def _ensure_target_running(repo: str, base_url: str) -> bool:
     for wd in webapp_dirs:
         webapp_dir = repo_dir / wd
         if webapp_dir.exists() and (webapp_dir / "package.json").exists():
-            bun_paths = [
-                Path.home() / ".bun" / "bin",
-                Path("C:/Program Files/nodejs"),
-            ]
-            path_prefix = ";".join(str(p) for p in bun_paths if p.exists())
-            path_set = f"$env:PATH='{path_prefix};' + $env:PATH; " if path_prefix else ""
+            path = os.pathsep.join(
+                [
+                    str(Path.home() / ".bun" / "bin"),
+                    os.environ.get("PATH", ""),
+                    "C:/Program Files/nodejs",
+                ]
+            )
+            bun, npm = shutil.which("bun", path=path), shutil.which("npm", path=path)
+            if bun:
+                command = [bun, "run", "dev", "--port", str(frontend_port)]
+            elif npm:
+                command = [npm, "run", "dev", "--", "--port", str(frontend_port)]
+            else:
+                logger.warning("Neither bun nor npm found - cannot start the %s webapp", repo)
+                return False
             logger.info("Starting %s frontend (Vite) from %s...", repo, wd)
             _proc = await asyncio.create_subprocess_exec(  # noqa: F841
-                "powershell.exe",
-                "-NoProfile",
-                "-Command",
-                f"{path_set}cd {webapp_dir}; bun run dev --port {frontend_port}",
+                *command,
+                cwd=webapp_dir,
+                env={**os.environ, "PATH": path},
+                stdin=subprocess.DEVNULL,
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
             )
             break
 
-    # 3. Wait for both to come up (up to 90s - Vite cold start after backend autostart)
+    # 3. Wait until it answers (up to 90 tries - Vite cold start after backend autostart)
     for i in range(90):
         await asyncio.sleep(1)
-        try:
-            async with httpx.AsyncClient(timeout=2) as client:
-                r = await client.get(base_url)
-            if r.status_code < 400:
-                logger.info(
-                    "Target %s is now reachable on %s (attempt %d/%d)", repo, base_url, i + 1, 30
-                )
-                return True
-        except httpx.RequestError:
-            continue
+        if await _is_reachable(base_url, timeout=2):
+            logger.info("Target %s is now reachable on %s (attempt %d/90)", repo, base_url, i + 1)
+            return True
 
-    logger.warning("Target %s did not come up on %s after 30s", repo, base_url)
+    logger.warning("Target %s did not come up on %s", repo, base_url)
     return False
 
 
-def _resolve_base_url(repo: str, base_url: str | None) -> str:
+def _resolve_base_url(repo: str, base_url: str | None) -> str | None:
+    """The webapp's address, or None when no port is known for this repo."""
     if base_url:
-        return base_url.rstrip("/")
-    port = _FRONTEND_PORTS.get(repo, 10975)
-    return f"http://127.0.0.1:{port}"
+        base_url = base_url.strip().rstrip("/")
+        return base_url if "://" in base_url else f"http://{base_url}"
+    port = _frontend_port(repo)
+    return f"http://127.0.0.1:{port}" if port else None
 
 
 def _resolve_urls(script: dict, base_url: str) -> dict:
@@ -197,12 +232,21 @@ async def demo_vid_generate(
         ),
     ] = None,
     theme: Annotated[
-        str, Field(description="Video theme: 'dark' (fleet default) or 'light' (bright demo).")
-    ] = "dark",
+        str | None,
+        Field(
+            description="Video theme: 'dark' or 'light'. Unset: the script's own theme, else dark."
+        ),
+    ] = None,
     aspect_ratio: Annotated[
-        str, Field(description="Aspect ratio: '16:9' (desktop) or '9:16' (mobile vertical).")
-    ] = "16:9",
-    resolution: Annotated[str, Field(description="Resolution preset: '720p' or '1080p'.")] = "720p",
+        str | None,
+        Field(
+            description="'16:9' (desktop) or '9:16' (mobile vertical). Unset: the script's own, else 16:9."
+        ),
+    ] = None,
+    resolution: Annotated[
+        str | None,
+        Field(description="'720p' or '1080p'. Unset: the script's own, else 720p."),
+    ] = None,
     page_config: Annotated[
         dict[str, str] | None,
         Field(
@@ -211,8 +255,11 @@ async def demo_vid_generate(
         ),
     ] = None,
     voice: Annotated[
-        str, Field(description="speech-mcp voice: 'heart', 'sky', or 'adam'.")
-    ] = "heart",
+        str | None,
+        Field(
+            description="speech-mcp voice, e.g. 'heart', 'sky', 'adam'. Unset: the script's own, else heart."
+        ),
+    ] = None,
     music_enabled: Annotated[
         bool | None,
         Field(
@@ -226,15 +273,18 @@ async def demo_vid_generate(
     ] = None,
     ctx: Context | None = None,
 ) -> dict:
-    """Generate a demo video for a fleet repo.
+    """Record a narrated demo video of a webapp and compose it to an MP4.
 
     Runs the full pipeline: validate script → voiceover (speech-mcp) → align
     waits to true narration lengths → record → compose (FFmpeg).
     Voiceover runs first so each page holds past end-of-speech; music/sfx
-    overlap with recording. Output saved to data/videos/.
+    overlap with recording. Output saved to data/videos/<repo>/.
     theme="light" records the target webapp with its light-mode toggle forced
     on (bright demo); default "dark" matches fleet identity.
     aspect_ratio="9:16" generates mobile vertical video; default "16:9" is landscape desktop.
+
+    A repo's webapp is started if it does not answer. For any other webapp, pass its
+    base_url and a name of your choice as repo.
 
     Two recording modes, auto-detected from the script:
     - Webapp mode (default): Playwright records the repo's own webapp on its
@@ -263,9 +313,11 @@ async def demo_vid_generate(
         return {
             "success": False,
             "error": "repo parameter is required",
-            "suggestions": ["Provide a valid fleet repository name, e.g. 'chitchat'"],
+            "suggestions": ["Provide a repository name, e.g. 'chitchat'"],
         }
-
+    repo = repo.strip()
+    if not is_repo_name(repo):
+        return bad_repo_name(repo)
     if script_yaml:
         validated = validate_script(script_yaml)
         if not validated["success"]:
@@ -288,25 +340,56 @@ async def demo_vid_generate(
         else:
             script = default_script(repo, page_config)
 
-    if aspect_ratio:
-        script["aspect_ratio"] = aspect_ratio
-    if resolution:
-        script["resolution"] = resolution
-    if voice:
-        script["voice"] = voice
-    # Only override what the caller actually specified. A saved script carries
-    # bg_music/music_prompt/voice of its own; forcing the tool defaults here
-    # silently disabled music for every script that asked for it.
+    # Only override what the caller actually specified. A saved script carries its own
+    # voice, format, theme and music; forcing the tool defaults here silently disabled
+    # music, and turned a vertical video into a horizontal one on every rebuild.
+    chosen = {
+        "aspect_ratio": (aspect_ratio, "16:9", ("16:9", "9:16")),
+        "resolution": (resolution, "720p", ("720p", "1080p")),
+        "theme": (theme, "dark", ("dark", "light")),
+        "voice": (voice, "heart", None),
+    }
+    for key, (value, default, allowed) in chosen.items():
+        script[key] = value or script.get(key) or default
+        if allowed and script[key] not in allowed:
+            return {
+                "success": False,
+                "error": f"Invalid {key} '{script[key]}'. Supported: {', '.join(allowed)}",
+            }
     if music_enabled is not None:
         script["bg_music"] = music_enabled
     if music_prompt:
         script["music_prompt"] = music_prompt
 
+    for step in script.get("steps", []):
+        if (step.get("say") or "").strip():
+            step["wait"] = step.get("wait") or 2  # a caption needs time even without a voice
+
     desktop_mode = _is_desktop_capture(script)
+    missing = await missing_for_recording(desktop_mode)
+    if missing:
+        return {
+            "success": False,
+            "error": f"Cannot record yet, missing: {', '.join(m['name'] for m in missing)}",
+            "suggestions": [m["fix"] for m in missing],
+        }
 
     if not desktop_mode:
         base = _resolve_base_url(repo, base_url)
-        script = _resolve_urls(script, base)
+        needs_base = any(
+            s.get("url") and not s["url"].startswith("http") for s in script.get("steps", [])
+        )
+        if base is None and needs_base:
+            return {
+                "success": False,
+                "error": f"No web address known for '{repo}'",
+                "suggestions": [
+                    "Pass base_url, e.g. base_url='http://127.0.0.1:3080'",
+                    f"Known are repos under {config.repos_root} with a fleet-start.config.ps1 "
+                    "or an entry in the port registry",
+                ],
+            }
+        script = _resolve_urls(script, base or "")
 
     video_dir = Path(config.data_dir) / "videos" / repo
     video_dir.mkdir(parents=True, exist_ok=True)
@@ -315,7 +398,9 @@ async def demo_vid_generate(
     import yaml
 
     script_path = video_dir / "narration.yaml"
-    script_path.write_text(yaml.dump(script, default_flow_style=False), encoding="utf-8")
+    script_path.write_text(
+        yaml.dump(script, default_flow_style=False, allow_unicode=True), encoding="utf-8"
+    )
 
     if not desktop_mode:
         # Pre-check the first URL anywhere in the script, not just step 0: a
@@ -370,8 +455,9 @@ async def demo_vid_generate(
             )
             voice_result["alignment"] = align
             # Persist the aligned script - what was actually recorded.
-            script_path.write_text(yaml.dump(script, default_flow_style=False), encoding="utf-8")
-
+            script_path.write_text(
+                yaml.dump(script, default_flow_style=False, allow_unicode=True), encoding="utf-8"
+            )
     # Layout happens AFTER alignment: the gaps between segments are derived
     # from the final page waits, so the audio track and the picture share one
     # timeline instead of drifting apart on a fixed inter-segment silence.
@@ -407,7 +493,7 @@ async def demo_vid_generate(
             )
         )
     else:
-        record_task = asyncio.create_task(record(script, str(video_dir), theme=theme))
+        record_task = asyncio.create_task(record(script, str(video_dir), theme=script["theme"]))
 
     record_result = await record_task
     stages["recording"] = record_result
