@@ -60,7 +60,15 @@ export default function ChatPage() {
   const [provider, setProvider] = useState(() => localStorage.getItem("llm_provider") || "ollama");
   const [model, setModel] = useState(() => localStorage.getItem("llm_model") || "");
   const [providerOk, setProviderOk] = useState<boolean | null>(null);
+  const [skill, setSkill] = useState("");
   const messagesEndRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    fetch(apiUrl("/api/skills/demo-vid-mcp"))
+      .then((r) => r.json())
+      .then((d) => setSkill(d.content || ""))
+      .catch(() => {});
+  }, []);
 
   useEffect(() => {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(messages.slice(-100)));
@@ -85,8 +93,8 @@ export default function ChatPage() {
       .then((d) => {
         const provs = d.providers || [];
         const found = provs.find((p: any) => p.name.toLowerCase() === provider.toLowerCase());
-        if (found) setProviderOk(found.detected);
-        else setProviderOk(false);
+        setProviderOk(!!found?.detected);
+        if (found?.models?.length) setModel((m) => m || found.models[0]);
       })
       .catch(() => setProviderOk(false));
   }, [provider]);
@@ -105,7 +113,7 @@ export default function ChatPage() {
     try {
       const personalityPrompt =
         personality === "Custom" ? customPrompt : PERSONALITIES[personality] || "";
-      const systemContent = `You are a helpful AI assistant for demo-vid-mcp, the fleet demo video pipeline. Answer questions about generating videos, using MCP tools, and the fleet architecture. Be concise and accurate.\n\n${personalityPrompt ? `---\n\n## Role\n${personalityPrompt}` : ""}`;
+      const systemContent = `You are a helpful AI assistant for demo-vid-mcp, the fleet demo video pipeline. Answer questions about generating videos, using MCP tools, and the fleet architecture. Be concise and accurate.\n\n${skill}\n\n${personalityPrompt ? `---\n\n## Role\n${personalityPrompt}` : ""}`;
       const mcpMessages = [{ role: "system", content: systemContent }, ...messages, userMsg].map(
         (m) => ({ role: m.role, content: m.content }),
       );
@@ -147,7 +155,7 @@ export default function ChatPage() {
     } finally {
       setBusy(false);
     }
-  }, [input, busy, messages, personality, customPrompt, provider, model]);
+  }, [input, busy, messages, personality, customPrompt, provider, model, skill]);
 
   const handleClear = useCallback(() => {
     setMessages([]);
@@ -238,12 +246,9 @@ export default function ChatPage() {
           <div className="flex items-center gap-2">
             <span className="inline-block w-2 h-2 rounded-full bg-amber-500" />
             <span>
-              <strong className="text-zinc-100">Ollama is offline on port 11434.</strong> Video
-              recording, voiceover, and FFmpeg composition are fully independent and working. Run{" "}
-              <code className="bg-zinc-800 px-1.5 py-0.5 rounded border border-zinc-700 font-mono text-amber-300">
-                ollama serve
-              </code>{" "}
-              to enable local AI chat.
+              <strong className="text-zinc-100">{provider} does not answer.</strong> Start it, or
+              choose another local LLM on the Settings page. Only this chat needs one: making videos
+              works without it.
             </span>
           </div>
         </div>

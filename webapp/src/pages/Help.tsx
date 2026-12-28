@@ -46,14 +46,22 @@ export default function Help() {
           <div className="bg-zinc-900 rounded-lg p-5 border border-zinc-800">
             <h2 className="text-base font-semibold text-zinc-100 mb-2">What is demo-vid-mcp?</h2>
             <p className="text-sm text-zinc-400 leading-relaxed">
-              A centralized video pipeline server that produces narrated walkthrough videos for any
-              fleet webapp. It automates: starting the target repo's backend + frontend, recording
-              screen interactions via Playwright, generating TTS voiceover via speech-mcp, and
-              composing everything into an MP4 with FFmpeg.
+              It makes narrated walkthrough videos of webapps. It starts the webapp of a repo if
+              needed, speaks the script with speech-mcp, records the pages with Playwright and joins
+              everything to an MP4 with FFmpeg. Any other webapp works too: give its address.
             </p>
           </div>
           <div className="bg-zinc-900 rounded-lg p-5 border border-zinc-800">
             <h2 className="text-base font-semibold text-zinc-100 mb-2">Quick Start</h2>
+            <ol className="list-decimal pl-5 text-sm text-zinc-300 space-y-1 mb-4">
+              <li>On the Dashboard, check what recording needs and install what is missing.</li>
+              <li>
+                On the Generate page, choose a repo, or enter a name and the address of any webapp.
+              </li>
+              <li>Press Draft script, change the text to your liking, then Generate Now.</li>
+              <li>The video is on the Depot page.</li>
+            </ol>
+            <h3 className="text-sm font-semibold text-zinc-200 mb-1">From source</h3>
             <div className="text-sm text-zinc-400 space-y-1 font-mono">
               <div>
                 <span className="text-zinc-500">$</span> git clone
@@ -112,13 +120,14 @@ export default function Help() {
                 narration YAML. Auto-generated from repo README if not provided.
               </div>
               <div>
-                <span className="text-amber-400 font-medium">2. Auto-start</span> — Start target
-                repo's backend and Vite frontend. Zombie-kills stale processes first.
+                <span className="text-amber-400 font-medium">2. Auto-start</span> - A webapp that
+                answers is used as it is. Otherwise the repo's backend and Vite frontend are
+                started. A hung earlier start of the same repo is stopped, other programs never.
               </div>
               <div>
                 <span className="text-amber-400 font-medium">3. Voiceover</span> — speech-mcp TTS
-                per <code className="text-zinc-300">say:</code> segment, concatenated to .wav. Runs
-                parallel with recording.
+                per <code className="text-zinc-300">say:</code> line. Each page then stays until its
+                line is spoken.
               </div>
               <div>
                 <span className="text-amber-400 font-medium">4. Record</span> — Playwright headless
@@ -126,7 +135,7 @@ export default function Help() {
               </div>
               <div>
                 <span className="text-amber-400 font-medium">5. Compose</span> — FFmpeg: video +
-                audio + title card + optional subtitle burn-in → MP4.
+                audio + title → MP4, with captions as .vtt and .srt files beside it.
               </div>
               <div>
                 <span className="text-amber-400 font-medium">6. Depot</span> — Store in{" "}
@@ -147,12 +156,16 @@ export default function Help() {
                 </thead>
                 <tbody>
                   <tr>
+                    <td className="py-1 pr-4 text-zinc-200">11355</td>
+                    <td>Backend of the installed app (FastAPI + FastMCP HTTP)</td>
+                  </tr>
+                  <tr>
                     <td className="py-1 pr-4 text-zinc-200">11134</td>
-                    <td>Backend (FastAPI + FastMCP HTTP)</td>
+                    <td>Backend when run from source</td>
                   </tr>
                   <tr>
                     <td className="py-1 pr-4 text-zinc-200">11135</td>
-                    <td>Frontend (Vite React)</td>
+                    <td>Frontend (Vite React) when run from source</td>
                   </tr>
                   <tr>
                     <td className="py-1 pr-4 text-zinc-200">10909</td>
@@ -174,7 +187,10 @@ export default function Help() {
               args: [
                 "repo (str) — Repository name",
                 "script_yaml (str, optional) — Custom YAML script",
-                "base_url (str, optional) — Override target URL",
+                "base_url (str, optional) - Address of the webapp",
+                "theme, aspect_ratio, resolution, voice (optional) - Else the script's own",
+                "music_enabled, music_prompt (optional) - Background music",
+                "page_config (optional) - {page: skip | show | detail} for a drafted script",
               ],
             },
             {
@@ -184,11 +200,16 @@ export default function Help() {
             },
             {
               name: "demo_vid_refine",
-              desc: "NOT YET IMPLEMENTED. Edit the narration.yaml directly and re-run demo_vid_generate.",
+              desc: "Change the saved script of a video and record it again.",
               args: [
-                "video_name (str) — Video to refine",
-                "feedback (str) — Description of changes",
+                "video_name (str) - Name of the repo or video",
+                "feedback (str) - 'wait to 4', 'voice to sky', 'say: text of the last step', 'add step: text'",
               ],
+            },
+            {
+              name: "demo_vid_list_pages",
+              desc: "List the pages of a repo's webapp with their purpose and default detail level.",
+              args: ["repo (str) - Repository name"],
             },
             {
               name: "demo_vid_script_draft",
@@ -203,6 +224,10 @@ export default function Help() {
             {
               name: "demo_vid_help",
               desc: "List all available tools and their purpose.",
+            },
+            {
+              name: "demo_vid_shutdown",
+              desc: "Stop the server.",
             },
           ].map((t) => (
             <div key={t.name} className="bg-zinc-900 rounded-lg p-4 border border-zinc-800">
@@ -236,9 +261,17 @@ export default function Help() {
                 <tbody className="text-zinc-400">
                   {[
                     ["HOST", "127.0.0.1", "Backend bind address"],
-                    ["PORT", "11134", "Backend port"],
-                    ["SPEECH_MCP_URL", "http://127.0.0.1:10909", "speech-mcp TTS endpoint"],
-                    ["DEMO_VID_DATA_DIR", "data", "Video storage directory"],
+                    ["PORT", "11134", "Backend port when run from source"],
+                    ["DEMO_VID_REPOS_ROOT", "D:/Dev/repos", "Folder that holds your repos"],
+                    ["SPEECH_MCP_URL", "http://127.0.0.1:10909", "speech-mcp (voiceover)"],
+                    [
+                      "SONGGENERATION_MCP_URL",
+                      "http://127.0.0.1:10885",
+                      "songgeneration-mcp (music)",
+                    ],
+                    ["SFX_MCP_URL", "http://127.0.0.1:11120/mcp", "sfx-mcp (sound effects)"],
+                    ["VFX_MCP_URL", "http://127.0.0.1:11122/mcp", "vfx-mcp (crossfades)"],
+                    ["DEMO_VID_DATA_DIR", "data", "Videos, scripts and the queue"],
                     ["DEMO_VID_LOG_LEVEL", "info", "Logging level"],
                   ].map(([varName, def, desc]) => (
                     <tr key={varName} className="border-b border-zinc-800/50">
@@ -250,6 +283,11 @@ export default function Help() {
                 </tbody>
               </table>
             </div>
+            <p className="mt-3 text-sm text-zinc-400">
+              Put them in a file named .env: in the repo folder when run from source, else in
+              Videos\demo-vid-mcp in your user folder. Then restart the backend. An empty address
+              switches that service off.
+            </p>
           </div>
           <div className="bg-zinc-900 rounded-lg p-5 border border-zinc-800">
             <h2 className="text-base font-semibold text-zinc-100 mb-2">Narration Script Format</h2>
@@ -270,23 +308,20 @@ steps:
       {tab === "fleet" && (
         <div className="space-y-4">
           <div className="bg-zinc-900 rounded-lg p-5 border border-zinc-800">
-            <h2 className="text-base font-semibold text-zinc-100 mb-2">Required Services</h2>
+            <h2 className="text-base font-semibold text-zinc-100 mb-2">Required</h2>
             <div className="text-sm text-zinc-400 space-y-2">
               <div>
                 <span className="text-green-400">●</span>{" "}
-                <strong className="text-zinc-200">speech-mcp</strong> (10909) — TTS voiceover. Must
-                be running for narrated videos.
-              </div>
-              <div>
-                <span className="text-green-400">●</span>{" "}
-                <strong className="text-zinc-200">Playwright</strong> — Headless Chromium recording.
-                Installed via <code className="text-zinc-300">bun add playwright</code>.
+                <strong className="text-zinc-200">Node.js and Playwright</strong> - Headless
+                Chromium recording. Install Playwright with{" "}
+                <code className="text-zinc-300">npm install -g playwright</code> and its browser
+                with <code className="text-zinc-300">npx playwright install chromium</code>.
               </div>
               <div>
                 <span className="text-green-400">●</span>{" "}
                 <strong className="text-zinc-200">FFmpeg</strong> — Video composition. Install via{" "}
                 <code className="text-zinc-300">scoop install ffmpeg</code> or{" "}
-                <code className="text-zinc-300">winget install ffmpeg</code>.
+                <code className="text-zinc-300">winget install Gyan.FFmpeg</code>.
               </div>
             </div>
           </div>
@@ -295,31 +330,39 @@ steps:
             <div className="text-sm text-zinc-400 space-y-2">
               <div>
                 <span className="text-zinc-500">○</span>{" "}
-                <strong className="text-zinc-200">OBS-mcp</strong> — Human-in-video via webcam/scene
-                composition.
+                <strong className="text-zinc-200">speech-mcp</strong> (10909) - Voiceover. Without
+                it the videos are silent, with captions.
               </div>
               <div>
                 <span className="text-zinc-500">○</span>{" "}
-                <strong className="text-zinc-200">blender-mcp</strong> — 3D animated title cards.
+                <strong className="text-zinc-200">vfx-mcp</strong> (11122) - Crossfades between
+                pages. Without it, plain cuts.
               </div>
               <div>
                 <span className="text-zinc-500">○</span>{" "}
-                <strong className="text-zinc-200">stems-mcp</strong> — Background music.
+                <strong className="text-zinc-200">songgeneration-mcp</strong> (10885) - Background
+                music.
               </div>
               <div>
                 <span className="text-zinc-500">○</span>{" "}
-                <strong className="text-zinc-200">vfx-mcp</strong> — Video transitions and effects.
+                <strong className="text-zinc-200">sfx-mcp</strong> (11120) - Sound effects.
+              </div>
+              <div>
+                <span className="text-zinc-500">○</span>{" "}
+                <strong className="text-zinc-200">obs-mcp and windows-computer-use-mcp</strong> -
+                Recording a program window instead of a web page.
               </div>
             </div>
           </div>
           <div className="bg-zinc-900 rounded-lg p-5 border border-zinc-800">
             <h2 className="text-base font-semibold text-zinc-100 mb-2">Auto-Discovery</h2>
             <p className="text-sm text-zinc-400 leading-relaxed">
-              The pipeline reads <code className="text-zinc-300">WEBAPP_PORTS.md</code> from{" "}
-              <code className="text-zinc-300">mcp-central-docs</code> to discover which repos have
-              frontend webapps and their ports. 136 repos are auto-detected. No manual registration
-              needed. The auto-start function runs each repo's{" "}
-              <code className="text-zinc-300">start.ps1</code> and Vite dev server before recording.
+              Every repo with a webapp in the repos folder is offered. Its port comes from its{" "}
+              <code className="text-zinc-300">fleet-start.config.ps1</code>, else from{" "}
+              <code className="text-zinc-300">WEBAPP_PORTS.md</code> in{" "}
+              <code className="text-zinc-300">mcp-central-docs</code>. With neither, enter the
+              address. A webapp that does not answer is started with the repo's{" "}
+              <code className="text-zinc-300">start.ps1</code> and its Vite dev server.
             </p>
           </div>
         </div>
@@ -331,7 +374,7 @@ steps:
             {
               problem: "Target webapp not reachable",
               cause: "The repo's backend or frontend isn't running on the expected port.",
-              fix: "Click Generate again — the auto-start tries to start it. Check the Logs page to see if start.ps1 ran successfully. Verify the repo's frontend port in WEBAPP_PORTS.md.",
+              fix: "Start the webapp yourself, then press Generate again. Check that the address in the message is the right one, or enter the right one.",
             },
             {
               problem: "Video shows white screen",
@@ -341,23 +384,17 @@ steps:
             {
               problem: "No voiceover audio",
               cause: "speech-mcp may not be running, or the wrong TTS endpoint was called.",
-              fix: "Verify speech-mcp is running on port 10909. Check the Logs page for TTS failures. The voiceover now uses GET /api/v1/tts/wav (not POST /api/v1/tts).",
+              fix: "The Speech page shows whether speech-mcp is reachable and can play a sample. Check the Logs page for TTS failures.",
             },
             {
-              problem: "Video is silent with tiny filesize",
-              cause:
-                "Old voiceover code used POST /api/v1/tts which returns JSON, not audio bytes.",
-              fix: "Update to latest code and restart backend. The fix was landed in commit be0cc19.",
+              problem: "Cannot record yet, missing: ...",
+              cause: "Node.js, Playwright, its Chromium browser or FFmpeg is not installed.",
+              fix: "The Dashboard lists each one with the command that installs it.",
             },
             {
-              problem: "Depot video player doesn't work",
-              cause: "Vite dev server isn't proxying /videos/ to the backend.",
-              fix: "Restart the frontend (bun run dev). The proxy rule was added in commit 99654c5.",
-            },
-            {
-              problem: "Playwright capture hangs",
-              cause: "The node process may be stuck on networkidle or a Vite HMR WebSocket.",
-              fix: "The capture script now uses waitUntil: 'load' instead of 'networkidle'. If it still hangs, the kill-switch is the 45s timeout in recorder.py.",
+              problem: "Playwright capture timed out",
+              cause: "A page of the webapp does not finish loading.",
+              fix: "Open the address in a browser. The recording is stopped a minute after the time the script needs.",
             },
           ].map((item, i) => (
             <div key={i} className="bg-zinc-900 rounded-lg p-4 border border-zinc-800">

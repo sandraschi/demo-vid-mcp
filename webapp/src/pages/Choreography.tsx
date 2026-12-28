@@ -3,7 +3,6 @@ import {
   ArrowUp,
   Clapperboard,
   Eye,
-  Monitor,
   MousePointer,
   Music,
   Play,
@@ -13,23 +12,13 @@ import {
   Trash2,
   Type,
   Volume2,
-  Wand2,
 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
-import { apiUrl } from "../lib/api";
+import { type GenerateResult, OtherTarget, ResultBox } from "../components/GenerateParts";
+import { OFFLINE_HINT, apiUrl } from "../lib/api";
 
-type StepType =
-  | "goto"
-  | "capture_window"
-  | "click"
-  | "type"
-  | "wait"
-  | "say"
-  | "sfx"
-  | "transition"
-  | "text_overlay"
-  | "obs_scene"
-  | "end";
+// Only steps that the recorder carries out (scripts/playwright-capture.js, pipeline/sfx.py).
+type StepType = "goto" | "click" | "type" | "wait" | "say" | "sfx" | "text_overlay" | "end";
 
 interface ScriptStep {
   id: string;
@@ -39,10 +28,6 @@ interface ScriptStep {
   text?: string;
   wait?: number;
   say?: string;
-  scene?: string;
-  x?: number;
-  y?: number;
-  duration?: number;
 }
 
 const STEP_TEMPLATES: Record<
@@ -55,17 +40,11 @@ const STEP_TEMPLATES: Record<
     color: "border-blue-500/50",
     fields: ["url", "wait", "say"],
   },
-  capture_window: {
-    icon: Monitor,
-    label: "Capture Window",
-    color: "border-purple-500/50",
-    fields: ["target", "wait", "say", "duration"],
-  },
   click: {
     icon: MousePointer,
     label: "Click",
     color: "border-amber-500/50",
-    fields: ["target", "x", "y", "wait"],
+    fields: ["target", "wait"],
   },
   type: {
     icon: Type,
@@ -83,7 +62,7 @@ const STEP_TEMPLATES: Record<
     icon: Volume2,
     label: "Narrate",
     color: "border-cyan-500/50",
-    fields: ["say"],
+    fields: ["say", "wait"],
   },
   sfx: {
     icon: Music,
@@ -91,23 +70,11 @@ const STEP_TEMPLATES: Record<
     color: "border-pink-500/50",
     fields: ["text", "wait"],
   },
-  transition: {
-    icon: Wand2,
-    label: "Transition",
-    color: "border-orange-500/50",
-    fields: ["text", "duration"],
-  },
   text_overlay: {
     icon: Subtitles,
     label: "Text Overlay",
     color: "border-violet-500/50",
-    fields: ["text", "duration", "wait"],
-  },
-  obs_scene: {
-    icon: Clapperboard,
-    label: "OBS Scene",
-    color: "border-yellow-500/50",
-    fields: ["scene", "wait", "say"],
+    fields: ["text", "wait", "say"],
   },
   end: {
     icon: Play,
@@ -136,7 +103,6 @@ const DEFAULT_STEPS: ScriptStep[] = [
 interface GlobalOptions {
   voiceover: boolean;
   music: boolean;
-  subtitles: boolean;
   desktop_capture: boolean;
   title_card: boolean;
 }
@@ -146,7 +112,6 @@ export default function Choreography() {
   const [options, setOptions] = useState<GlobalOptions>({
     voiceover: true,
     music: false,
-    subtitles: true,
     desktop_capture: false,
     title_card: false,
   });
@@ -159,7 +124,15 @@ export default function Choreography() {
     localStorage.setItem("demo_vid_voice", v);
   }, []);
   const [yamlPreview, setYamlPreview] = useState("");
-  const [repo, setRepo] = useState("");
+  const [selectedRepo, setSelectedRepo] = useState("");
+  const [otherName, setOtherName] = useState("");
+  const [address, setAddress] = useState("");
+  const repo = otherName.trim() || selectedRepo;
+  const [transition, setTransition] = useState("crossfade");
+  const [captureWindow, setCaptureWindow] = useState("");
+  const [obsScene, setObsScene] = useState("demo");
+  const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState<GenerateResult | null>(null);
 
   const updateStep = useCallback((id: string, field: string, value: any) => {
     setSteps((prev) => prev.map((s) => (s.id === id ? { ...s, [field]: value } : s)));
@@ -182,12 +155,9 @@ export default function Choreography() {
   const addStep = useCallback((type: StepType) => {
     const step: ScriptStep = { id: newId(), action: type, wait: 2 };
     if (type === "goto") step.url = "/";
-    if (type === "capture_window") step.target = "Window Title";
     if (type === "click") step.target = "[data-testid='...']";
     if (type === "text_overlay") step.text = "Your text here";
-    if (type === "obs_scene") step.scene = "talking-head";
     if (type === "say") step.say = "Narration text...";
-    if (type === "transition") step.text = "crossfade";
     if (type === "sfx") step.text = "click";
     setSteps((prev) => [...prev.slice(0, -1), step, ...prev.slice(-1)]);
   }, []);
@@ -213,54 +183,42 @@ export default function Choreography() {
       title,
       duration_target: steps.reduce((t, s) => t + (s.wait || 2), 0) + 5,
       voice: voiceName,
-      title_style: options.title_card ? { type: "plain", duration: 4 } : undefined,
+      transition_style: transition,
       desktop_capture: options.desktop_capture ? true : undefined,
+      capture_window: options.desktop_capture ? captureWindow : undefined,
+      obs_scene: options.desktop_capture ? obsScene : undefined,
       bg_music: options.music,
       music_prompt: options.music
         ? localStorage.getItem("demo_vid_music_prompt") || undefined
         : undefined,
-      subtitle_style: options.subtitles ? { font: "Inter", color: "#ffffff", size: 24 } : undefined,
-      steps: steps.map((s) => {
-        const base: any = { action: s.action };
-        if (s.url) base.url = base.url || s.url;
-        if (s.target) base.target = s.target;
-        if (s.text) base.text = s.text;
-        if (s.wait) base.wait = s.wait;
-        if (s.scene) base.scene = s.scene;
-        if (s.x !== undefined && s.y !== undefined) {
-          base.x = s.x;
-          base.y = s.y;
-        }
-        if (s.duration) base.duration = s.duration;
-        if (hasSay(s)) base.say = s.say;
-        return base;
-      }),
+      steps: [
+        ...(options.title_card ? [{ action: "text_overlay", text: title, wait: 4 }] : []),
+        ...steps.map((s) => {
+          const base: any = { action: s.action };
+          if (s.url) base.url = s.url;
+          if (s.target) base.target = s.target;
+          if (s.text) base.text = s.text;
+          if (s.wait) base.wait = s.wait;
+          if (hasSay(s)) base.say = s.say;
+          return base;
+        }),
+      ],
     };
     return yaml;
-  }, [steps, options, title, voiceName]);
+  }, [steps, options, title, voiceName, transition, captureWindow, obsScene]);
 
   useEffect(() => {
     setYamlPreview(JSON.stringify(generateYaml(), null, 2));
   }, [generateYaml]);
 
   const handleGenerate = useCallback(async () => {
-    if (!repo) {
-      alert("Select a repo first");
-      return;
-    }
-    const yaml_str = generateYaml();
-    // demo_vid_generate's voice/music_enabled/music_prompt params always
-    // override whatever script_yaml itself contains (same contract as
-    // aspect_ratio/resolution) - pass this page's own choices through
-    // explicitly so they aren't silently reset to the tool's defaults.
+    if (!repo) return;
+    setBusy(true);
+    setResult(null);
     const body = {
       repo,
-      script_yaml: JSON.stringify(yaml_str),
-      voice: voiceName,
-      music_enabled: options.music,
-      music_prompt: options.music
-        ? localStorage.getItem("demo_vid_music_prompt") || undefined
-        : undefined,
+      base_url: address.trim() || undefined,
+      script_yaml: JSON.stringify(generateYaml()),
     };
     try {
       const r = await fetch(apiUrl("/api/generate"), {
@@ -268,12 +226,13 @@ export default function Choreography() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),
       });
-      const d = await r.json();
-      alert(JSON.stringify(d, null, 2));
-    } catch (e) {
-      alert(`Error: ${e}`);
+      setResult(await r.json());
+    } catch {
+      setResult({ success: false, error: `The backend does not answer. ${OFFLINE_HINT}` });
+    } finally {
+      setBusy(false);
     }
-  }, [repo, generateYaml, voiceName, options.music]);
+  }, [repo, address, generateYaml]);
 
   return (
     <div className="p-6 max-w-6xl mx-auto">
@@ -310,14 +269,6 @@ export default function Choreography() {
           <label className="flex items-center gap-2 text-xs text-zinc-400 cursor-pointer">
             <input
               type="checkbox"
-              checked={options.subtitles}
-              onChange={(e) => setOptions((o) => ({ ...o, subtitles: e.target.checked }))}
-            />
-            Subtitles
-          </label>
-          <label className="flex items-center gap-2 text-xs text-zinc-400 cursor-pointer">
-            <input
-              type="checkbox"
               checked={options.desktop_capture}
               onChange={(e) => setOptions((o) => ({ ...o, desktop_capture: e.target.checked }))}
             />
@@ -340,34 +291,74 @@ export default function Choreography() {
             <option value="sky">Sky</option>
             <option value="adam">Adam</option>
           </select>
+          <label className="flex items-center gap-2 text-xs text-zinc-400">
+            Between pages
+            <select
+              value={transition}
+              onChange={(e) => setTransition(e.target.value)}
+              className="bg-zinc-800 text-zinc-200 border border-zinc-700 rounded-md px-2 py-1.5 text-xs"
+            >
+              <option value="crossfade">Crossfade (needs vfx-mcp)</option>
+              <option value="slide">Slide (needs vfx-mcp)</option>
+              <option value="none">Plain cut</option>
+            </select>
+          </label>
         </div>
+        {options.desktop_capture && (
+          <div className="mt-3 pt-3 border-t border-zinc-800">
+            <div className="flex flex-wrap gap-2">
+              <Field
+                label="Window title"
+                value={captureWindow}
+                onChange={setCaptureWindow}
+                placeholder="Blender"
+              />
+              <Field label="OBS scene" value={obsScene} onChange={setObsScene} placeholder="demo" />
+            </div>
+            <p className="mt-2 text-xs text-zinc-400">
+              Records a program window with OBS instead of a web page. Needs
+              windows-computer-use-mcp and obs-mcp, with their addresses in .env. To drive the
+              program, add mcp_call steps to the script on the Generate page.
+            </p>
+          </div>
+        )}
       </div>
 
       {/* Repo Selector + Generate */}
-      <div className="bg-zinc-900 rounded-lg p-4 border border-zinc-800 mb-4 flex gap-3 items-center">
-        <select
-          value={repo}
-          onChange={(e) => setRepo(e.target.value)}
-          className="bg-zinc-800 text-zinc-200 border border-zinc-700 rounded-md px-3 py-1.5 text-sm flex-1"
-        >
-          <option value="">Select target repo...</option>
-          {Object.entries(categorizedRepos).map(([cat, repos]) => (
-            <optgroup key={cat} label={cat}>
-              {repos.map((r) => (
-                <option key={r} value={r}>
-                  {r}
-                </option>
-              ))}
-            </optgroup>
-          ))}
-        </select>
-        <button
-          onClick={handleGenerate}
-          disabled={!repo}
-          className="flex items-center gap-2 px-4 py-2 bg-amber-600 text-white rounded-md text-sm hover:bg-amber-500 disabled:opacity-50 cursor-pointer"
-        >
-          <Send className="h-4 w-4" /> Generate
-        </button>
+      <div className="bg-zinc-900 rounded-lg p-4 border border-zinc-800 mb-4 space-y-3">
+        <div className="flex gap-3 items-center">
+          <select
+            value={selectedRepo}
+            onChange={(e) => setSelectedRepo(e.target.value)}
+            className="bg-zinc-800 text-zinc-200 border border-zinc-700 rounded-md px-3 py-1.5 text-sm flex-1"
+          >
+            <option value="">Select target repo...</option>
+            {Object.entries(categorizedRepos).map(([cat, repos]) => (
+              <optgroup key={cat} label={cat}>
+                {repos.map((r) => (
+                  <option key={r} value={r}>
+                    {r}
+                  </option>
+                ))}
+              </optgroup>
+            ))}
+          </select>
+          <button
+            type="button"
+            onClick={handleGenerate}
+            disabled={!repo || busy}
+            className="flex items-center gap-2 px-4 py-2 bg-amber-600 text-white rounded-md text-sm hover:bg-amber-500 disabled:opacity-50 cursor-pointer"
+          >
+            <Send className="h-4 w-4" /> {busy ? "Generating..." : "Generate"}
+          </button>
+        </div>
+        <OtherTarget
+          name={otherName}
+          address={address}
+          onName={setOtherName}
+          onAddress={setAddress}
+        />
+        {result && <ResultBox result={result} />}
       </div>
 
       {/* Step Timeline */}
@@ -379,19 +370,7 @@ export default function Choreography() {
             </span>
             <div className="flex gap-1 flex-wrap">
               {(
-                [
-                  "goto",
-                  "click",
-                  "type",
-                  "wait",
-                  "say",
-                  "capture_window",
-                  "transition",
-                  "sfx",
-                  "text_overlay",
-                  "obs_scene",
-                  "end",
-                ] as StepType[]
+                ["goto", "click", "type", "wait", "say", "sfx", "text_overlay", "end"] as StepType[]
               ).map((t) => {
                 const tmpl = STEP_TEMPLATES[t];
                 return (
@@ -457,7 +436,7 @@ export default function Choreography() {
                         label="Target"
                         value={step.target || ""}
                         onChange={(v) => updateStep(step.id, "target", v)}
-                        placeholder="window / selector"
+                        placeholder="CSS selector"
                       />
                     )}
                     {tmpl.fields.includes("text") && (
@@ -477,41 +456,13 @@ export default function Choreography() {
                         wide
                       />
                     )}
-                    {tmpl.fields.includes("scene") && (
-                      <Field
-                        label="OBS Scene"
-                        value={step.scene || ""}
-                        onChange={(v) => updateStep(step.id, "scene", v)}
-                        placeholder="talking-head / screen-only"
-                      />
-                    )}
+
                     {tmpl.fields.includes("wait") && (
                       <NumberField
                         label="Wait (s)"
                         value={step.wait ?? 2}
                         onChange={(v) => updateStep(step.id, "wait", v)}
                       />
-                    )}
-                    {tmpl.fields.includes("duration") && (
-                      <NumberField
-                        label="Duration (s)"
-                        value={step.duration ?? 2}
-                        onChange={(v) => updateStep(step.id, "duration", v)}
-                      />
-                    )}
-                    {(tmpl.fields.includes("x") || tmpl.fields.includes("y")) && (
-                      <>
-                        <NumberField
-                          label="X"
-                          value={step.x ?? 0}
-                          onChange={(v) => updateStep(step.id, "x", v)}
-                        />
-                        <NumberField
-                          label="Y"
-                          value={step.y ?? 0}
-                          onChange={(v) => updateStep(step.id, "y", v)}
-                        />
-                      </>
                     )}
                   </div>
                 </div>

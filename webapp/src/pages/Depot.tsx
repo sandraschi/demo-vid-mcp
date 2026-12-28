@@ -147,10 +147,10 @@ export default function Depot() {
           method: "POST",
         });
         const d = await r.json();
-        setRegenResult(d.message || "Inserted");
+        setRegenResult(d.success ? d.message : `Failed: ${d.error}`);
         load();
-      } catch {
-        /* ignore */
+      } catch (e) {
+        setRegenResult(`Error: ${e}`);
       }
     },
     [load],
@@ -160,12 +160,14 @@ export default function Depot() {
     async (repo: string) => {
       if (!confirm(`Delete all videos for ${repo}?`)) return;
       try {
-        await fetch(apiUrl(`/api/videos/${encodeURIComponent(repo)}`), {
+        const r = await fetch(apiUrl(`/api/videos/${encodeURIComponent(repo)}`), {
           method: "DELETE",
         });
+        const d = await r.json();
+        setRegenResult(d.success ? d.message : `Failed: ${d.error}`);
         load();
-      } catch {
-        /* ignore */
+      } catch (e) {
+        setRegenResult(`Error: ${e}`);
       }
     },
     [load],
