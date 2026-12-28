@@ -1,6 +1,9 @@
 ﻿# demo-vid-mcp (MCPB Bundle)
 
-Fleet intro video pipeline - record, narrate, compose, refine.
+Narrated demo videos of webapps - record, narrate, compose, refine.
+
+Recording needs Node.js, Playwright with Chromium and FFmpeg; the tool answers name what is
+missing and how to install it. Videos are saved in `Videos\demo-vid-mcp` in your user folder.
 
 ## Usage
 
@@ -10,7 +13,7 @@ Add to `claude_desktop_config.json`:
   "mcpServers": {
     "demo-vid-mcp": {
       "command": "uv",
-      "args": ["run", "--directory", "${__dirname}", "python", "-m", "demo_vid_mcp"],
+      "args": ["run", "--directory", "${__dirname}", "python", "-m", "demo_vid_mcp", "--stdio"],
       "env": { "PYTHONPATH": "${__dirname}/src" }
     }
   }
@@ -54,5 +57,5 @@ Add to `claude_desktop_config.json`:
 
 ## Requirements
 
-- Python 3.12+
+- Python 3.13+
 - uv

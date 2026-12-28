@@ -192,7 +192,7 @@ New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
 # itself calls it, shown in its "Archive Contents" summary), not the detected
 # source package name - they can differ (e.g. manifest name "bookmarks-mcp"
 # vs. package "browser_bookmarks_tools").
-$OutFile = Join-Path $OutDir "$($manifest.name)-v$($manifest.version).mcpb"
+$OutFile = Join-Path $OutDir "$($manifest.name)-$($manifest.version).mcpb"
 if (Test-Path $OutFile) { Remove-Item -Force $OutFile }
 bunx @anthropic-ai/mcpb pack $McpbDir $OutFile
 if ($LASTEXITCODE -ne 0) { throw 'mcpb pack failed' }
@@ -233,7 +233,9 @@ if (-not (Test-Path $VenvPython)) { throw "No venv python at $VenvPython -- run 
 
 $proc = $null
 $prevMcpPort = $env:MCP_PORT
+$prevDataDir = $env:DEMO_VID_DATA_DIR
 try {
+    $env:DEMO_VID_DATA_DIR = Join-Path $LaunchDir 'data'  # not the videos of the person who packs
     # Use an arbitrary high port so this never collides with a real dev
     # server the same machine might already have running.
     $env:MCP_PORT = '39812'
@@ -263,6 +265,7 @@ try {
 } finally {
     if ($proc -and -not $proc.HasExited) { Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue }
     if ($null -eq $prevMcpPort) { Remove-Item Env:\MCP_PORT -ErrorAction SilentlyContinue } else { $env:MCP_PORT = $prevMcpPort }
+    [Environment]::SetEnvironmentVariable('DEMO_VID_DATA_DIR', $prevDataDir)
     Remove-Item -Recurse -Force $LaunchDir -ErrorAction SilentlyContinue
 }
 

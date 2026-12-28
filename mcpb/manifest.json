@@ -1,15 +1,15 @@
 {
   "manifest_version": "0.2",
   "name": "demo-vid-mcp",
-  "version": "0.4.0",
-  "description": "Fleet intro video pipeline — record, narrate (voice-synced), score, and refine repo walkthrough videos with real music, sound effects, and transitions.",
+  "version": "0.5.0",
+  "description": "Narrated demo videos of webapps: a script becomes recorded pages, voiceover, captions and an MP4. Optional music, sound effects and transitions.",
   "author": { "name": "Sandra Schipal" },
   "server": {
     "type": "python",
     "entry_point": "src/demo_vid_mcp/server.py",
     "mcp_config": {
       "command": "uv",
-      "args": ["run", "--directory", "${__dirname}", "python", "-m", "demo_vid_mcp"],
+      "args": ["run", "--directory", "${__dirname}", "python", "-m", "demo_vid_mcp", "--stdio"],
       "env": {
         "PYTHONPATH": "${__dirname}/src",
         "PYTHONUNBUFFERED": "1"
