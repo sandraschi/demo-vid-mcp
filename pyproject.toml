@@ -1,8 +1,8 @@
 [project]
 name = "demo-vid-mcp"
-version = "0.4.0"
+version = "0.5.0"
 
-description = "Fleet intro video pipeline — record, narrate, compose, refine."
+description = "Narrated demo videos of webapps: record, narrate, compose, refine."
 requires-python = ">=3.13"
 dependencies = [
     "fastmcp>=3.4.4,<4",

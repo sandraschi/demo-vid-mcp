@@ -40,7 +40,7 @@ cifull: ci
 
 # MCPB pack
 mcpb-pack:
-    powershell.exe -NoProfile -ExecutionPolicy Bypass -File "D:\Dev\repos\mcp-central-docs\scripts\make-mcpb.ps1" -RepoPath (Get-Location).Path
+    powershell.exe -NoProfile -ExecutionPolicy Bypass -File mcpb\pack.ps1
 
 # Build the Tauri NSIS desktop installer (PyInstaller backend -> Rust -> NSIS)
 build-native:
