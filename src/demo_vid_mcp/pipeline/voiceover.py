@@ -160,6 +160,7 @@ def _atempo(path: Path, speed: float, out_path: Path) -> bool:
                 f"atempo={speed:.4f}",
                 str(out_path),
             ],
+            stdin=subprocess.DEVNULL,
             capture_output=True,
             timeout=120,
         )

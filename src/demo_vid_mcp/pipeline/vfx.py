@@ -174,7 +174,10 @@ async def _plain_concat(clips: list[str], output_path: str) -> dict:
     ]
     try:
         proc = await asyncio.create_subprocess_exec(
-            *cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE
+            *cmd,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
         )
         _, stderr = await asyncio.wait_for(proc.communicate(), timeout=60)
     finally:

@@ -131,6 +131,7 @@ async def record(script: dict, output_dir: str, theme: str = "dark") -> dict:
         theme,
         aspect,
         resolution,
+        stdin=subprocess.DEVNULL,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.PIPE,
         env=env,

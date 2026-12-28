@@ -1,5 +1,6 @@
 """What must never happen: files outside the data folder, foreign programs, lost README text."""
 
+import ast
 import asyncio
 import json
 import os
@@ -24,6 +25,21 @@ from demo_vid_mcp.tools import generate, refine
 client = TestClient(app_module.app)
 
 BAD_NAMES = ["..", "../x", "a/b", "a\\b", "C:x", "x; calc", "x..y", "", ".git", "x.", None, "ä b"]
+
+
+def test_programs_do_not_share_the_mcp_input():
+    """On stdio, a child that inherits stdin blocks on the MCP connection: recording hung."""
+    calls = []
+    for f in Path(main_module.__file__).parent.rglob("*.py"):
+        for n in ast.walk(ast.parse(f.read_text(encoding="utf-8"))):
+            if isinstance(n, ast.Call) and ast.unparse(n.func) in (
+                "subprocess.run",
+                "subprocess.Popen",
+                "asyncio.create_subprocess_exec",
+            ):
+                calls.append((f"{f.name}:{n.lineno}", {k.arg for k in n.keywords}))
+    assert len(calls) >= 10
+    assert [where for where, given in calls if "stdin" not in given] == []
 
 
 @pytest.fixture

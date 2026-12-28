@@ -20,7 +20,13 @@ def _playwright_folders() -> list[Path]:
     npm = shutil.which("npm")
     if npm:
         try:
-            r = subprocess.run([npm, "root", "-g"], capture_output=True, text=True, timeout=10)
+            r = subprocess.run(
+                [npm, "root", "-g"],
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                text=True,
+                timeout=10,
+            )
             if r.returncode == 0 and r.stdout.strip():
                 folders.append(Path(r.stdout.strip()))
         except (OSError, subprocess.TimeoutExpired):

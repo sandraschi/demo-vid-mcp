@@ -20,7 +20,8 @@ Fixed:
   crossfades. The loading time of each page is cut out.
 - Starting a webapp or the app no longer ends other programs that use the port. The installed app
   even asked for administrator rights to do so.
-- The `.mcpb` extension could not record: its capture script was missing.
+- The `.mcpb` extension could not record: its capture script was missing. From any AI app, a
+  recording did not end, because Node.js and FFmpeg waited on the connection to the AI app.
 - A `PORT` line in `.env` turned the MCP server into a web server, so AI apps could not connect.
 - `theme`, `aspect_ratio`, `resolution` and `voice` of a script count unless you give others.
 - `demo_vid_refine` changes only the video with exactly that name, and refuses feedback it does

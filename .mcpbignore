@@ -27,3 +27,10 @@ scripts/
 # Batch-edit backups (never ship a .bak)
 *.bak
 *.bak.*
+*.bak-*
+*.orig
+*.rej
+
+# Pack build tooling itself -- not runtime code
+pack.ps1
+verify_pack.py

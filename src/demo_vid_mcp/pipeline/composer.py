@@ -151,7 +151,10 @@ async def extract_poster(video_path: Path, output_dir: Path) -> Path | None:
             str(poster_path),
         ]
         proc = await asyncio.create_subprocess_exec(
-            *cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE
+            *cmd,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
         )
         await asyncio.wait_for(proc.communicate(), timeout=15)
         if proc.returncode == 0 and poster_path.exists():

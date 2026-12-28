@@ -91,6 +91,7 @@ def _stop_hung_webapp(repo_dir: Path, port: int) -> None:
     try:
         subprocess.run(
             ["powershell.exe", "-NoProfile", "-Command", script],
+            stdin=subprocess.DEVNULL,
             capture_output=True,
             timeout=20,
             env={
