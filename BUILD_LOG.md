@@ -2,6 +2,28 @@
 
 Running record of NSIS installer builds for demo-vid-mcp: what was built, what broke, and the fix.
 
+## 2026-12-28 - v0.5.0
+
+Built in a clean clone with `src-tauri/build.ps1` and `mcpb/pack.ps1`, after an audit against
+`TAURI_PRODUCTION_PITFALLS.md` sections A to J. Shell, hooks and build script now follow docker-mcp 3.6.0.
+
+Found and fixed before or during the build:
+
+| Finding | Fix |
+|---|---|
+| `free_port` ended whichever program held port 11134, even with administrator rights | Own port 11355; only a leftover `demo-vid-mcp-backend.exe` is ended, and only when the port is taken |
+| Only the PyInstaller launcher was ended on exit, the server stayed (BUG-136) | `taskkill /T` on the child before `kill()` |
+| The app needed `VCRUNTIME140.dll` (BUG-139) | `.cargo/config.toml`; the build stops if the text is in the exe |
+| A backend beside the app was started before the one in `resources` | Only `resources`; the installer deletes the other |
+| The hook called `install-mcp-clients.ps1`, which was not in the installer | Script bundled, with a page that asks first |
+| `console=False`: the frozen backend could not speak MCP over stdio | `console=True`; the build does a real stdio handshake |
+| The `.mcpb` bundle had no `playwright-capture.js` (`scripts/` is not packed) | The script is part of the Python package |
+| Recording from an AI app never ended: `npm`, Node.js and FFmpeg inherited stdin and blocked on the MCP connection. The web page worked, so it did not show there | `stdin=DEVNULL` everywhere, with a test that looks at every call |
+| Videos and `.env` were in the program folder | `Videos\demo-vid-mcp`; the first start moves the old ones |
+
+Checked with real recordings (two pages, voice from speech-mcp) through the frozen exe over HTTP and
+through the unpacked bundle over stdio.
+
 ## 2026-09-04 — v0.3.0 Tauri retrofit completion + first successful NSIS build
 
 **Context:** The Tauri/NSIS scaffold retrofit (commit `0ce5f1f`) had shipped with a
