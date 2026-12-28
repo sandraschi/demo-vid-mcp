@@ -11,7 +11,7 @@
     {
       "registryType": "mcpb",
       "identifier": "https://github.com/sandraschi/demo-vid-mcp/releases/download/v0.5.0/demo-vid-mcp-0.5.0.mcpb",
-      "fileSha256": "92d1d94e124e09b48b3b9cb9fc86f7b0b4606f03d461e69c92d318ef99f234c0",
+      "fileSha256": "a21015d51ac5e3cbf83647424336abab6c09a2e3163032fe54e2a18227cae5bd",
       "transport": {
         "type": "stdio"
       }
