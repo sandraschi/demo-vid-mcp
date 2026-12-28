@@ -38,6 +38,17 @@ test("every sidebar nav item navigates to its page", async ({ page }) => {
   }
 });
 
+test("sidebar entries are links, also in a new window", async ({ page }) => {
+  await page.goto("/");
+  await expect(page.getByTestId("sidebar").getByRole("link")).toHaveCount(NAV_IDS.length);
+  const queue = page.getByRole("link", { name: "Queue", exact: true });
+  await queue.click();
+  await expect(queue).toHaveAttribute("aria-current", "page");
+  await page.goto("about:blank");
+  await page.goto("/#scripts");
+  await expect(page.getByTestId("scripts-page")).toBeVisible();
+});
+
 test("the dashboard shows what recording needs", async ({ page }) => {
   await page.goto("/");
   await expect(page.getByTestId("prerequisites")).toContainText("FFmpeg");

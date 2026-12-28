@@ -23,6 +23,7 @@ Found and fixed before or during the build:
 
 | Installer test 1: no `/api/v1/request-log`, so the test could not prove that the pages reach this backend | `request_log.py` as in docker-mcp |
 | Installer test 1: an unchanged 0.3.0 `.env` counted as the user's settings after an update, because the update replaces the `.env.example` it was compared with | Recognised by its hash |
+| Installer test 2: no sidebar links found, the entries were buttons | They are links now, also for screen readers |
 
 Checked with real recordings (two pages, voice from speech-mcp) through the frozen exe over HTTP and
 through the unpacked bundle over stdio.

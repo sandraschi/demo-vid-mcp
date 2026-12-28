@@ -56,7 +56,9 @@ const openPage = (setPage: (p: Page) => void) => (id: string) => {
 };
 
 export default function App() {
-  const [page, setPage] = useState<Page>("dashboard");
+  const [page, setPage] = useState<Page>(
+    () => NAV.find((n) => `#${n.id}` === window.location.hash)?.id ?? "dashboard",
+  );
   const [onNavigate] = useState(() => openPage(setPage));
   useNavigation(onNavigate);
   const [sidebarOpen, setSidebarOpen] = useState(true);
@@ -176,15 +178,21 @@ export default function App() {
         </div>
         <nav className="flex-1 min-h-0 overflow-y-auto p-2 space-y-1">
           {NAV.map((n) => (
-            <button
+            <a
               key={n.id}
-              onClick={() => setPage(n.id)}
+              href={`#${n.id}`}
+              onClick={(e) => {
+                e.preventDefault();
+                setPage(n.id);
+              }}
+              aria-label={n.label}
+              aria-current={page === n.id ? "page" : undefined}
               data-testid={`nav-${n.id}`}
               className={`w-full flex items-center gap-3 px-3 py-2 rounded-md text-sm transition-colors cursor-pointer ${page === n.id ? "bg-zinc-800 text-white" : "text-zinc-400 hover:text-white hover:bg-zinc-900"}`}
             >
               <n.icon className="h-4 w-4 shrink-0" />
               {sidebarOpen && <span>{n.label}</span>}
-            </button>
+            </a>
           ))}
         </nav>
         <div className="p-3 border-t border-zinc-800 text-sm text-zinc-300 flex items-center justify-between">
