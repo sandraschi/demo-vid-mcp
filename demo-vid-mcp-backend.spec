@@ -1,22 +1,25 @@
 # -*- mode: python ; coding: utf-8 -*-
-# PyInstaller spec — produce demo-vid-mcp-backend.exe for Tauri NSIS embedding.
-# Fleet standard: strip=False, upx=False, noarchive=True (see tauri_nsis_building.md).
-# Usage (from repo root):
-#   uv run pyinstaller demo-vid-mcp-backend.spec --distpath dist --clean --noconfirm
+# PyInstaller spec: demo-vid-mcp-backend.exe for the desktop installer.
+# Built by src-tauri/build.ps1 (from the project venv, never a global pyinstaller).
 #
-# Entry point is run_server.py (repo root), NOT src/demo_vid_mcp/__main__.py directly -
-# freezing __main__.py as the entry script has no package context, so its
-# `from .config import config` relative import fails at runtime with
-# "attempted relative import with no known parent package". run_server.py
-# imports demo_vid_mcp.__main__ as a real package instead.
+# The entry point is run_server.py, not src/demo_vid_mcp/__main__.py: a frozen __main__.py has no
+# package context, so its relative imports fail ("attempted relative import with no known parent
+# package").
+from PyInstaller.utils.hooks import copy_metadata
 
-block_cipher = None
+datas = [("src/demo_vid_mcp", "demo_vid_mcp")]  # includes pipeline/playwright-capture.js
+# Read at run time through importlib.metadata
+for pkg in ("fastmcp", "mcp", "prefab_ui", "opentelemetry-api", "email-validator"):
+    try:
+        datas += copy_metadata(pkg, recursive=pkg == "opentelemetry-api")
+    except Exception as e:
+        print(f"no metadata for {pkg}: {e}")
 
 a = Analysis(
     ["run_server.py"],
     pathex=["src"],
     binaries=[],
-    datas=[("src/demo_vid_mcp", "demo_vid_mcp")],
+    datas=datas,
     hiddenimports=[
         "uvicorn.logging",
         "uvicorn.loops",
@@ -43,50 +46,14 @@ a = Analysis(
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
-    excludes=["tkinter", "setuptools", "pip", "wheel", "test", "tests", "unittest", "_distutils_hack"],
-    win_no_prefer_redirects=False,
-    win_private_assemblies=False,
-    cipher=block_cipher,
+    excludes=["tkinter", "setuptools", "pip", "wheel", "_distutils_hack", "PIL", "pywinauto", "numpy"],
     noarchive=True,
 )
-# Strip .dist-info but preserve metadata for packages that need it at runtime
-_keep_dist = ["fastmcp-", "fastmcp_slim-", "mcp-", "prefab_ui-", "opentelemetry-", "email_validator-"]
-_saved = [
-    e
-    for e in a.datas
-    if isinstance(e, tuple) and any(k in str(e[0]) for k in _keep_dist) and ".dist-info" in str(e[0])
-]
-for _list in [a.datas, a.binaries, a.zipfiles, a.scripts]:
-    _list[:] = [e for e in _list if not (isinstance(e, tuple) and ".dist-info" in str(e[0]))]
-a.datas.extend(_saved)
-SKIP = [
-    "torch",
-    "playwright",
-    "bitsandbytes",
-    "llvmlite",
-    "pyarrow",
-    "pymupdf",
-    "grpc",
-    "numba",
-    "Cython",
-    "google",
-    "azure",
-    "boto3",
-    "botocore",
-    "matplotlib",
-    "PIL",
-    "pandas",
-    "scipy",
-    "sklearn",
-    "onnxruntime",
-]
-a.binaries = [b for b in a.binaries if not any(s in b[0].lower() for s in SKIP)]
-pyz = PYZ(a.pure, a.zipped_data, cipher=block_cipher)
+pyz = PYZ(a.pure)
 exe = EXE(
     pyz,
     a.scripts,
     a.binaries,
-    a.zipfiles,
     a.datas,
     [],
     name="demo-vid-mcp-backend",
@@ -94,7 +61,7 @@ exe = EXE(
     bootloader_ignore_signals=False,
     strip=False,
     upx=False,
-    upx_exclude=[],
-    runtime_tmpdir=None,
-    console=False,
+    # AI apps start this exe with --stdio, and a windowed exe has no stdout. The desktop app
+    # starts it without a window.
+    console=True,
 )

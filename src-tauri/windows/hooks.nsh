@@ -1,6 +1,11 @@
-; Kill UI + backend before install/uninstall (backend locks resources/*.exe).
-!macro KillDemoVidMcpFleetProcesses
-  DetailPrint "Stopping demo-vid-mcp processes..."
+; Fleet Tauri: kill UI + backend before install/uninstall (backend locks resources/*.exe).
+; Client registration: mcp-clients.nsh (vendored fleet canonical) registers the
+; stdio backend in detected AI tools when the user agrees. /NOMCP skips it.
+!define MCP_REG_NAME "demo-vid-mcp"
+!define MCP_REG_EXE "demo-vid-mcp-backend.exe"
+!include "${__FILEDIR__}\mcp-clients.nsh"
+!macro KillFleetSidecars
+  DetailPrint "Stopping fleet processes..."
   ExecWait 'taskkill /F /IM demo-vid-mcp-backend.exe /T' $0
   ExecWait 'taskkill /F /IM demo-vid-mcp-native.exe /T' $0
   !if "${INSTALLMODE}" == "currentUser"
@@ -18,16 +23,16 @@
 !macroend
 
 !macro NSIS_HOOK_PREINSTALL
-  !insertmacro KillDemoVidMcpFleetProcesses
-!macroend
-
-!macro NSIS_HOOK_PREUNINSTALL
-  !insertmacro KillDemoVidMcpFleetProcesses
+  !insertmacro KillFleetSidecars
+  ; An old backend beside the app must not survive; the current one lives in resources\.
+  Delete "$INSTDIR\demo-vid-mcp-backend.exe"
 !macroend
 
 !macro NSIS_HOOK_POSTINSTALL
-  IfFileExists "$INSTDIR\resources\install-mcp-clients.ps1" 0 mcp_hook_done
-    DetailPrint "Optional: register demo-vid-mcp in Cursor / Claude Desktop"
-    ExecWait 'powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$INSTDIR\resources\install-mcp-clients.ps1" -Interactive'
-  mcp_hook_done:
+  !insertmacro McpClientsRegister
+!macroend
+
+!macro NSIS_HOOK_PREUNINSTALL
+  !insertmacro KillFleetSidecars
+  !insertmacro McpClientsUnregister
 !macroend
