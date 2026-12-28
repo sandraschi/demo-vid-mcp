@@ -1,6 +1,8 @@
 import { FileText, Send } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { apiUrl } from "../lib/api";
+import { type GenerateResult, OtherTarget, ResultBox } from "../components/GenerateParts";
+import { OFFLINE_HINT, apiUrl } from "../lib/api";
+import { clearPendingScript, pendingScript } from "../lib/navigate";
 
 interface RepoCategory {
   name: string;
@@ -18,22 +20,33 @@ interface RepoPage {
 
 // Set on the Speech/Music settings pages, read here at request time so a
 // change made without reloading Generate still takes effect immediately.
+// What was never set there is left out, so the script's own value counts.
 function readAudioSettings() {
+  const music = localStorage.getItem("demo_vid_music_enabled");
   return {
-    voice: localStorage.getItem("demo_vid_voice") || "heart",
-    music_enabled: localStorage.getItem("demo_vid_music_enabled") === "1",
+    voice: localStorage.getItem("demo_vid_voice") || undefined,
+    music_enabled: music === null ? undefined : music === "1",
     music_prompt: localStorage.getItem("demo_vid_music_prompt") || undefined,
   };
 }
+
+const OFFLINE: GenerateResult = {
+  success: false,
+  error: `The backend does not answer. ${OFFLINE_HINT}`,
+};
 
 export default function Generate() {
   const [categories, setCategories] = useState<RepoCategory[]>([]);
   const [selectedCat, setSelectedCat] = useState("");
   const [selectedRepo, setSelectedRepo] = useState("");
-  const [script, setScript] = useState("");
+  const [reposMessage, setReposMessage] = useState("");
+  const [otherName, setOtherName] = useState(() => pendingScript()?.repo || "");
+  const [address, setAddress] = useState("");
+  const [script, setScript] = useState(() => pendingScript()?.script || "");
+  const repo = otherName.trim() || selectedRepo;
   const [busy, setBusy] = useState(false);
   const [drafting, setDrafting] = useState(false);
-  const [result, setResult] = useState<string | null>(null);
+  const [result, setResult] = useState<GenerateResult | null>(null);
   const [pages, setPages] = useState<RepoPage[]>([]);
   const [pageLevels, setPageLevels] = useState<Record<string, PageLevel>>({});
   const [loadingPages, setLoadingPages] = useState(false);
@@ -41,8 +54,12 @@ export default function Generate() {
   useEffect(() => {
     fetch(apiUrl("/api/repos"))
       .then((r) => r.json())
-      .then((d) => setCategories(d.categories || []))
-      .catch(() => {});
+      .then((d) => {
+        setCategories(d.categories || []);
+        setReposMessage(d.message || "");
+      })
+      .catch(() => setReposMessage("The repos could not be loaded."));
+    clearPendingScript();
   }, []);
 
   useEffect(() => {
@@ -81,94 +98,87 @@ export default function Generate() {
   const currentRepos = categories.find((c) => c.name === selectedCat)?.repos || [];
 
   const handleDraft = useCallback(async () => {
-    if (!selectedRepo) return;
+    if (!repo) return;
     setDrafting(true);
+    setResult(null);
     try {
       const r = await fetch(apiUrl("/api/script-draft"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ repo: selectedRepo, page_config: pageConfig }),
+        body: JSON.stringify({ repo, page_config: pageConfig }),
       });
       const d = await r.json();
       if (d.success && d.script) {
         setScript(JSON.stringify(d.script, null, 2));
       } else {
-        setScript(`# Error: ${d.error || "failed to draft"}`);
+        setResult({ success: false, error: d.error || "No script could be drafted" });
       }
-    } catch (e) {
-      setScript(
-        "# Error: Backend service is not reachable on port 11134.\n# Please start the server using 'just serve' or 'start.ps1'.",
-      );
+    } catch {
+      setResult(OFFLINE);
     } finally {
       setDrafting(false);
     }
-  }, [selectedRepo, pageConfig]);
+  }, [repo, pageConfig]);
+
+  const [aspectRatio, setAspectRatio] = useState("");
+  const [resolution, setResolution] = useState("");
+  const [enqueueing, setEnqueueing] = useState(false);
+
+  // Empty choices are left out: the backend then uses the script's own value.
+  const requestBody = useCallback(
+    () =>
+      JSON.stringify({
+        repo,
+        base_url: address.trim() || undefined,
+        aspect_ratio: aspectRatio || undefined,
+        resolution: resolution || undefined,
+        page_config: pageConfig,
+        script_yaml: script.trim() || undefined,
+        ...readAudioSettings(),
+      }),
+    [repo, address, aspectRatio, resolution, pageConfig, script],
+  );
 
   const handleGenerate = useCallback(async () => {
-    if (!selectedRepo) return;
+    if (!repo) return;
     setBusy(true);
     setResult(null);
     try {
-      const body: any = { repo: selectedRepo, page_config: pageConfig, ...readAudioSettings() };
-      const trimmed = script.trim();
-      if (trimmed && (trimmed.startsWith("{") || trimmed.startsWith("title:"))) {
-        body.script_yaml = trimmed;
-      }
       const r = await fetch(apiUrl("/api/generate"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body),
+        body: requestBody(),
       });
-      const d = await r.json();
-      setResult(JSON.stringify(d, null, 2));
-    } catch (e) {
-      setResult(
-        "Error: Backend service is not reachable on port 11134. Please start it with 'just serve' or 'start.ps1'.",
-      );
+      setResult(await r.json());
+    } catch {
+      setResult(OFFLINE);
     } finally {
       setBusy(false);
     }
-  }, [selectedRepo, script, pageConfig]);
-
-  const [aspectRatio, setAspectRatio] = useState("16:9");
-  const [resolution, setResolution] = useState("720p");
-  const [enqueueing, setEnqueueing] = useState(false);
+  }, [repo, requestBody]);
 
   const handleEnqueue = useCallback(async () => {
-    if (!selectedRepo) return;
+    if (!repo) return;
     setEnqueueing(true);
     setResult(null);
     try {
-      const body: any = {
-        repo: selectedRepo,
-        aspect_ratio: aspectRatio,
-        resolution: resolution,
-        page_config: pageConfig,
-        ...readAudioSettings(),
-      };
-      const trimmed = script.trim();
-      if (trimmed && (trimmed.startsWith("{") || trimmed.startsWith("title:"))) {
-        body.script_yaml = trimmed;
-      }
       const r = await fetch(apiUrl("/api/queue"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body),
+        body: requestBody(),
       });
       const d = await r.json();
-      if (d.success) {
-        setResult(
-          `Job enqueued successfully!\nJob ID: ${d.job.id}\nCheck the Queue tab to monitor rendering progress.`,
-        );
-      } else {
-        setResult(`Failed to enqueue: ${d.error}`);
-      }
-    } catch (e) {
-      setResult("Error: Failed to reach backend on port 11134.");
+      setResult(
+        d.success
+          ? { success: true, message: `Added as ${d.job.id}. The Queue page shows its progress.` }
+          : d,
+      );
+    } catch {
+      setResult(OFFLINE);
     } finally {
       setEnqueueing(false);
     }
-  }, [selectedRepo, script, aspectRatio, resolution, pageConfig]);
+  }, [repo, requestBody]);
 
   return (
     <div className="p-6 max-w-3xl mx-auto">
@@ -213,6 +223,19 @@ export default function Generate() {
           </div>
         </div>
 
+        {reposMessage && (
+          <p data-testid="repos-message" className="text-sm text-amber-300">
+            {reposMessage}
+          </p>
+        )}
+
+        <OtherTarget
+          name={otherName}
+          address={address}
+          onName={setOtherName}
+          onAddress={setAddress}
+        />
+
         <div className="grid grid-cols-2 gap-4">
           <div>
             <label className="block text-sm text-zinc-400 mb-1">Aspect Ratio</label>
@@ -221,6 +244,7 @@ export default function Generate() {
               onChange={(e) => setAspectRatio(e.target.value)}
               className="w-full bg-zinc-800 text-zinc-200 border border-zinc-700 rounded-md px-3 py-2 text-sm"
             >
+              <option value="">As in the script, else 16:9</option>
               <option value="16:9">16:9 Landscape (Desktop Walkthrough)</option>
               <option value="9:16">9:16 Vertical (Mobile / Social Reel)</option>
             </select>
@@ -232,6 +256,7 @@ export default function Generate() {
               onChange={(e) => setResolution(e.target.value)}
               className="w-full bg-zinc-800 text-zinc-200 border border-zinc-700 rounded-md px-3 py-2 text-sm"
             >
+              <option value="">As in the script, else 720p</option>
               <option value="720p">720p (Fast)</option>
               <option value="1080p">1080p (High Definition)</option>
             </select>
@@ -282,7 +307,7 @@ export default function Generate() {
             <button
               type="button"
               onClick={handleDraft}
-              disabled={!selectedRepo || drafting}
+              disabled={!repo || drafting}
               className="flex items-center gap-1.5 px-3 py-1.5 rounded text-xs text-zinc-400 hover:text-white hover:bg-zinc-800 disabled:opacity-50 cursor-pointer border border-zinc-700"
             >
               <FileText className="h-3.5 w-3.5" />
@@ -302,7 +327,7 @@ export default function Generate() {
           <button
             type="button"
             onClick={handleGenerate}
-            disabled={busy || enqueueing || !selectedRepo}
+            disabled={busy || enqueueing || !repo}
             data-testid="generate-btn"
             className="flex items-center gap-2 px-4 py-2 bg-amber-600 text-white rounded-md text-sm font-medium hover:bg-amber-500 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
           >
@@ -312,18 +337,20 @@ export default function Generate() {
           <button
             type="button"
             onClick={handleEnqueue}
-            disabled={busy || enqueueing || !selectedRepo}
+            disabled={busy || enqueueing || !repo}
+            data-testid="enqueue-btn"
             className="flex items-center gap-2 px-4 py-2 bg-zinc-800 text-zinc-200 rounded-md text-sm font-medium hover:bg-zinc-700 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer border border-zinc-700"
           >
             {enqueueing ? "Enqueueing..." : "Add to Background Queue"}
           </button>
         </div>
 
-        {result && (
-          <pre className="bg-zinc-950 rounded-md p-3 text-xs text-zinc-400 overflow-auto max-h-96">
-            {result}
-          </pre>
+        {busy && (
+          <p className="text-sm text-zinc-400">
+            Recording takes as long as the video itself, plus the voiceover and the final encoding.
+          </p>
         )}
+        {result && <ResultBox result={result} />}
       </div>
     </div>
   );

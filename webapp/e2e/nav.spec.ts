@@ -5,6 +5,8 @@ const NAV_IDS = [
   "depot",
   "generate",
   "choreography",
+  "speech",
+  "music",
   "chat",
   "scripts",
   "settings",
@@ -34,4 +36,35 @@ test("every sidebar nav item navigates to its page", async ({ page }) => {
     await page.getByTestId(`nav-${id}`).click();
     await expect(page.getByTestId(`${id}-page`)).toBeVisible();
   }
+});
+
+test("the dashboard shows what recording needs", async ({ page }) => {
+  await page.goto("/");
+  await expect(page.getByTestId("prerequisites")).toContainText("FFmpeg");
+  await expect(page.getByTestId("prerequisites")).toContainText("Videos are saved in");
+});
+
+test("any webapp can be a target, and a refused name is explained", async ({ page }) => {
+  await page.goto("/");
+  await page.getByTestId("nav-generate").click();
+  await expect(page.getByTestId("generate-btn")).toBeDisabled();
+  await page.getByTestId("other-name").fill("not a name");
+  await page.getByTestId("other-address").fill("http://127.0.0.1:9");
+  await page.getByTestId("generate-btn").click();
+  await expect(page.getByTestId("generate-result")).toContainText("not a valid repo name");
+});
+
+test("pages say so when the backend is gone", async ({ page }) => {
+  await page.route("**/api/**", (route) => route.abort());
+  await page.goto("/");
+  await page.getByTestId("nav-scripts").click();
+  await expect(page.getByTestId("offline-banner")).toBeVisible();
+});
+
+test("the last sidebar entry is reachable in a small window", async ({ page }) => {
+  await page.setViewportSize({ width: 800, height: 400 });
+  await page.goto("/");
+  await page.getByTestId("nav-help").scrollIntoViewIfNeeded();
+  await expect(page.getByTestId("nav-help")).toBeInViewport();
+  await expect(page.getByTestId("sidebar-backend-dot")).toBeInViewport();
 });

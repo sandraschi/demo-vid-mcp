@@ -16,6 +16,8 @@ import {
   Warehouse,
 } from "lucide-react";
 import { useEffect, useState } from "react";
+import { OFFLINE_HINT } from "./lib/api";
+import { useNavigation } from "./lib/navigate";
 import Chat from "./pages/Chat";
 import Choreography from "./pages/Choreography";
 import Dashboard from "./pages/Dashboard";
@@ -48,8 +50,15 @@ const NAV = [
 
 type Page = (typeof NAV)[number]["id"];
 
+const openPage = (setPage: (p: Page) => void) => (id: string) => {
+  const target = NAV.find((n) => n.id === id);
+  if (target) setPage(target.id);
+};
+
 export default function App() {
   const [page, setPage] = useState<Page>("dashboard");
+  const [onNavigate] = useState(() => openPage(setPage));
+  useNavigation(onNavigate);
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const backendOk = useBackendStore((s) => s.backendOk);
   const backendVersion = useBackendStore((s) => s.version);
@@ -165,7 +174,7 @@ export default function App() {
             <SquareStack className="h-4 w-4" />
           </button>
         </div>
-        <nav className="flex-1 p-2 space-y-1">
+        <nav className="flex-1 min-h-0 overflow-y-auto p-2 space-y-1">
           {NAV.map((n) => (
             <button
               key={n.id}
@@ -194,7 +203,7 @@ export default function App() {
               <span
                 className={`w-2 h-2 rounded-full ${backendOk === null ? "bg-zinc-500" : backendOk ? "bg-green-500" : "bg-red-500"}`}
               />
-              v{backendVersion ?? "0.4.0"}
+              {backendVersion ? `v${backendVersion}` : "Backend"}
             </span>
           )}
           {sidebarOpen && <span>{Math.round(zoom * 100)}%</span>}
@@ -202,6 +211,14 @@ export default function App() {
       </aside>
 
       <main data-testid={`${page}-page`} className="flex-1 overflow-auto bg-zinc-950">
+        {backendOk === false && page !== "dashboard" && (
+          <div
+            data-testid="offline-banner"
+            className="m-4 mb-0 p-3 rounded-lg bg-red-950/40 border border-red-800/60 text-sm text-red-200"
+          >
+            The backend does not answer, so this page cannot load or save anything. {OFFLINE_HINT}
+          </div>
+        )}
         <PageComponent />
       </main>
     </div>

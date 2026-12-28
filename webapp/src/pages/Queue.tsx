@@ -9,13 +9,14 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { apiUrl } from "../lib/api";
+import { openDepot } from "../lib/navigate";
 
 interface Job {
   id: string;
   repo: string;
   script_yaml?: string;
-  aspect_ratio: string;
-  resolution: string;
+  aspect_ratio?: string | null;
+  resolution?: string | null;
   status: "pending" | "running" | "completed" | "failed" | "canceled";
   created_at: number;
   started_at?: number;
@@ -102,12 +103,8 @@ export default function Queue() {
 
       {jobs.length === 0 ? (
         <div className="bg-zinc-900 rounded-lg p-8 border border-zinc-800 text-center text-zinc-400">
-          Queue is empty. Enqueue video generation jobs from the{" "}
-          <strong className="text-amber-400">Generate</strong> page or via the{" "}
-          <code className="bg-zinc-800 px-1 py-0.5 rounded font-mono text-zinc-300">
-            demo_vid_generate
-          </code>{" "}
-          MCP tool.
+          Queue is empty. Add jobs with Add to Background Queue on the{" "}
+          <strong className="text-amber-400">Generate</strong> page.
         </div>
       ) : (
         <div className="bg-zinc-900 rounded-lg border border-zinc-800 overflow-hidden">
@@ -129,7 +126,7 @@ export default function Queue() {
                   <td className="py-2.5 px-4 font-medium text-zinc-100">{j.repo}</td>
                   <td className="py-2.5 px-4">
                     <span className="px-1.5 py-0.5 rounded text-xs bg-zinc-800 text-zinc-300 border border-zinc-700 font-mono">
-                      {j.aspect_ratio || "16:9"}
+                      {j.aspect_ratio || "from script"}
                     </span>
                   </td>
                   <td className="py-2.5 px-4">
@@ -160,6 +157,9 @@ export default function Queue() {
                         Failed
                       </span>
                     )}
+                    {j.status === "failed" && j.error && (
+                      <div className="mt-1 text-xs text-red-300 max-w-xs">{j.error}</div>
+                    )}
                     {j.status === "canceled" && (
                       <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-xs bg-zinc-800 text-zinc-400">
                         <XCircle className="h-3 w-3" />
@@ -181,13 +181,14 @@ export default function Queue() {
                       </button>
                     )}
                     {j.status === "completed" && j.result?.video_path && (
-                      <a
-                        href="/#depot"
-                        className="inline-flex items-center gap-1 px-2 py-1 text-xs text-amber-400 hover:text-amber-300 hover:bg-zinc-800 rounded border border-zinc-700"
+                      <button
+                        type="button"
+                        onClick={() => openDepot(j.repo)}
+                        className="inline-flex items-center gap-1 px-2 py-1 text-xs text-amber-400 hover:text-amber-300 hover:bg-zinc-800 rounded border border-zinc-700 cursor-pointer"
                       >
                         <Play className="h-3 w-3" />
                         View
-                      </a>
+                      </button>
                     )}
                   </td>
                 </tr>

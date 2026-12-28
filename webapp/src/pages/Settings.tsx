@@ -1,6 +1,7 @@
 import { Loader, RefreshCw, Settings as SettingsIcon, Wifi, WifiOff } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
-import { apiUrl } from "../lib/api";
+import { API_BASE, apiUrl } from "../lib/api";
+import { useBackendStore } from "../store/backend";
 
 interface Provider {
   name: string;
@@ -16,22 +17,19 @@ export default function SettingsPage() {
   );
   const [selectedModel, setSelectedModel] = useState(() => localStorage.getItem("llm_model") || "");
   const [probing, setProbing] = useState(false);
-  const [backendVersion, setBackendVersion] = useState("");
+  const backendOk = useBackendStore((s) => s.backendOk);
+  const backendVersion = useBackendStore((s) => s.version);
+  const noProvider = !providers.some((p) => p.detected);
 
   const currentProvider = providers.find((p) => p.name === selectedProvider);
 
   const probe = useCallback(async () => {
     setProbing(true);
     try {
-      const [h, d] = await Promise.all([
-        fetch(apiUrl("/api/health"))
-          .then((r) => r.json())
-          .catch(() => ({})),
-        fetch(apiUrl("/api/llm/discover"))
-          .then((r) => r.json())
-          .catch(() => ({ providers: [] })),
-      ]);
-      setBackendVersion(h.version || "");
+      useBackendStore.getState().refresh();
+      const d = await fetch(apiUrl("/api/llm/discover"))
+        .then((r) => r.json())
+        .catch(() => ({ providers: [] }));
       setProviders(d.providers || []);
       const detected = (d.providers || []).filter((p: Provider) => p.detected);
       if (!selectedProvider && detected.length > 0) {
@@ -80,9 +78,13 @@ export default function SettingsPage() {
       <div className="bg-zinc-900 rounded-lg p-4 border border-zinc-800 mb-4">
         <h2 className="text-sm font-semibold text-zinc-200 mb-2">Backend Health</h2>
         <div className="flex items-center gap-2 text-sm">
-          <span className="w-2 h-2 rounded-full bg-green-500" />
-          <span className="text-zinc-400">Connected</span>
-          {backendVersion && <span className="text-zinc-600">v{backendVersion}</span>}
+          <span
+            className={`w-2 h-2 rounded-full ${backendOk ? "bg-green-500" : backendOk === false ? "bg-red-500" : "bg-zinc-500"}`}
+          />
+          <span className="text-zinc-300">
+            {backendOk ? "Connected" : backendOk === false ? "Offline" : "Connecting..."}
+          </span>
+          {backendOk && backendVersion && <span className="text-zinc-400">v{backendVersion}</span>}
           <button
             onClick={probe}
             disabled={probing}
@@ -103,9 +105,9 @@ export default function SettingsPage() {
               <Loader className="h-4 w-4 animate-spin" /> Probing providers...
             </div>
           )}
-          {providers.length === 0 && !probing && (
+          {noProvider && !probing && (
             <div className="text-sm text-amber-500">
-              No local LLM detected. Install Ollama or LM Studio to enable AI features.
+              No local LLM detected. Only the Chat page needs one: start Ollama or LM Studio.
             </div>
           )}
           {providers.map((p) => (
@@ -175,12 +177,11 @@ export default function SettingsPage() {
       <div className="bg-zinc-900 rounded-lg p-4 border border-zinc-800">
         <h2 className="text-sm font-semibold text-zinc-200 mb-2">About</h2>
         <div className="text-sm text-zinc-300 space-y-1">
-          <div>demo-vid-mcp v{backendVersion || "0.4.0"}</div>
-          <div>Backend: 11134 · Frontend: 11135</div>
-          <div>speech-mcp: 10909 · songgeneration-mcp: 10885 · sfx-mcp: 11120 · vfx-mcp: 11122</div>
-          <div className="text-xs text-zinc-600 mt-2">
-            Fleet repo: {providers.length} providers probed ·{" "}
-            {providers.filter((p) => p.detected).length} detected
+          <div>demo-vid-mcp {backendVersion ? `v${backendVersion}` : ""}</div>
+          <div>Backend: {API_BASE || "http://127.0.0.1:11134"}</div>
+          <div>
+            Looks for speech-mcp on port 10909, songgeneration-mcp on 10885, sfx-mcp on 11120 and
+            vfx-mcp on 11122, unless .env says otherwise.
           </div>
         </div>
       </div>
